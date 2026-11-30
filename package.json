@@ -1,0 +1,12 @@
+{
+  "name": "pnl-management-system",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:api": "npm --prefix Backend run dev",
+    "dev:web": "npm --prefix Frontend run dev",
+    "build": "npm --prefix Frontend run build",
+    "test": "npm --prefix Backend test",
+    "seed": "npm --prefix Backend run seed"
+  }
+}
