@@ -25,6 +25,12 @@ app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:5173' }));
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
 if (process.env.NODE_ENV !== 'test') app.use(morgan('dev'));
+app.get('/', (_req, res) => {
+  res.status(200).json({
+    success: true,
+    message: 'P&L API is running successfully'
+  });
+});
 app.use('/api', optionalUserContext);
 app.get('/api/health', (_req, res) => ok(res, { status: 'ok', database: 'connected' }));
 app.use('/api/companies', companiesRouter);
@@ -51,12 +57,5 @@ app.use('/api/export', exportsRouter);
 app.use('/api/settings', settingsRouter);
 app.use(notFound);
 app.use(errorHandler);
-
-app.get('/', (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: 'P&L API is running successfully'
-  });
-});
 
 export default app;
