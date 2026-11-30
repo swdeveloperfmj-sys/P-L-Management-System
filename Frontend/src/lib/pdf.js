@@ -38,6 +38,15 @@ function amountText(value) {
   return `${negative ? '-' : ''}${digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${(fraction + '00').slice(0, 2)}`;
 }
 
+function scopeLinesFor({ companies, financialYear, month, consolidated }) {
+  const companyNames = companies.map((company) => company.name).join(', ');
+  const heading = consolidated ? `Companies (${companies.length}): ${companyNames}` : `Company: ${companyNames || 'Company'}`;
+  let lines = wrap(heading);
+  if (consolidated && lines.length > 8) lines = [...lines.slice(0, 7), `... and ${companies.length} companies selected`];
+  lines.push(`Financial year: ${financialYear || 'All years'}    Month: ${month || 'All months'}`);
+  return lines;
+}
+
 function paginate(rows, firstPageTop) {
   const pages = [];
   let remaining = [...rows];
@@ -58,7 +67,7 @@ function paginate(rows, firstPageTop) {
   return pages;
 }
 
-function renderPage({ page, pageIndex, pageCount, rows, companies, financialYear, month, currency }) {
+function renderPage({ page, pageIndex, pageCount, rows, companies, financialYear, month, currency, consolidated }) {
   const commands = [];
   const fillRect = (x, y, width, height, color) => commands.push(`${color} rg ${x} ${y} ${width} ${height} re f`);
   const drawLine = (x1, y1, x2, y2, color = '0.86 0.89 0.93', width = 0.6) => commands.push(`${color} RG ${width} w ${x1} ${y1} m ${x2} ${y2} l S`);
@@ -74,11 +83,8 @@ function renderPage({ page, pageIndex, pageCount, rows, companies, financialYear
   let tableTop;
   if (pageIndex === 0) {
     drawText('Profit and Loss', margin, 795, 21, true, '0.07 0.15 0.28');
-    drawText('Consolidated company report', margin, 775, 10, false, '0.35 0.40 0.48');
-    const companyLine = `Companies (${companies.length}): ${companies.map((company) => company.name).join(', ')}`;
-    let scopeLines = wrap(companyLine);
-    if (scopeLines.length > 8) scopeLines = [...scopeLines.slice(0, 7), `... and ${companies.length} companies selected`];
-    scopeLines.push(`Financial year: ${financialYear || 'All years'}    Month: ${month || 'All months'}`);
+    drawText(consolidated ? 'Consolidated company report' : 'Company financial report', margin, 775, 10, false, '0.35 0.40 0.48');
+    const scopeLines = scopeLinesFor({ companies, financialYear, month, consolidated });
     let y = 755;
     for (const line of scopeLines) {
       drawText(line, margin, y, 8, false, '0.30 0.35 0.42');
@@ -127,9 +133,8 @@ function renderPage({ page, pageIndex, pageCount, rows, companies, financialYear
 }
 
 function buildPdf(options) {
-  const { rows, companies, financialYear, month, currency } = options;
-  const companyLine = `Companies (${companies.length}): ${companies.map((company) => company.name).join(', ')}`;
-  const scopeLineCount = Math.min(wrap(companyLine).length, 8) + 1;
+  const { rows, companies, financialYear, month, currency, consolidated = true } = options;
+  const scopeLineCount = scopeLinesFor({ companies, financialYear, month, consolidated }).length;
   const firstPageTop = Math.min(735, 755 - scopeLineCount * 11 - 7);
   const pages = paginate(rows, firstPageTop);
   const streams = pages.map((page, pageIndex) => renderPage({
@@ -140,7 +145,8 @@ function buildPdf(options) {
     companies,
     financialYear,
     month,
-    currency
+    currency,
+    consolidated
   }));
 
   const objects = ['<< /Type /Catalog /Pages 2 0 R >>', ''];

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, Lock, Printer, Unlock } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, downloadFile, payload } from '../lib/api.js';
+import { downloadProfitAndLossPdf } from '../lib/pdf.js';
 import PageTitle from '../components/PageTitle.jsx';
 import { Button, EmptyState, Input, Panel, Select } from '../components/Ui.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
@@ -134,9 +135,35 @@ export default function PnlPage() {
     if (!seenRows.has(row.key)) { displayRows.push(row); seenRows.add(row.key); }
   }
   const selectedCompany = companies.find((company) => company._id === lockedFilters?.company);
+  const rowsByType = Object.fromEntries(['accrual', 'actual'].map((type) => [
+    type,
+    new Map((data?.[type]?.pnlRows || []).map((row) => [row.key, row]))
+  ]));
+  const pdfRows = displayRows.map((row) => ({
+    ...row,
+    accrual: rowsByType.accrual.get(row.key)?.amount ?? '0.00',
+    actual: rowsByType.actual.get(row.key)?.amount ?? '0.00'
+  }));
+  const exportPdf = () => {
+    if (!lockedFilters || !data || loading || !selectedCompany) return;
+    const yearLabel = lockedFilters.financialYear.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const monthLabel = monthOptions[Number(lockedFilters.month) - 1];
+    const companyLabel = (selectedCompany.code || selectedCompany.name).replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
+    try {
+      downloadProfitAndLossPdf({
+        rows: pdfRows,
+        companies: [selectedCompany],
+        consolidated: false,
+        financialYear: lockedFilters.financialYear,
+        month: monthLabel,
+        currency,
+        filename: `profit-and-loss-${companyLabel}-${yearLabel}-${monthLabel.toLowerCase()}.pdf`
+      });
+    } catch (error) { toast.error(error.message || 'Could not create the PDF.'); }
+  };
 
   return <>
-    <PageTitle title="P&L Statement" description="Select a company, financial year and month, then enter ACC and ACT amounts here." action={<div className="flex gap-2"><Button variant="outline" onClick={() => window.print()} disabled={!locked}><Printer size={15}/> Print / PDF</Button><Button variant="outline" onClick={exportStatement} disabled={!locked}><Download size={15}/> Excel export</Button></div>}/>
+    <PageTitle title="P&L Statement" description="Select a company, financial year and month, then enter ACC and ACT amounts here." action={<div className="no-print flex gap-2"><Button variant="outline" onClick={() => window.print()} disabled={!locked}><Printer size={15}/> Print</Button><Button variant="outline" onClick={exportPdf} disabled={!locked || loading || !data}><Download size={15}/> Download PDF</Button><Button variant="outline" onClick={exportStatement} disabled={!locked}><Download size={15}/> Excel export</Button></div>}/>
     <Panel className="no-print mb-4 p-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr] lg:items-end">
         <Select label="Company" value={filters.company} onChange={updateFilter('company')} placeholder="Select company" disabled={locked || lookupsLoading} options={companies.map((company) => ({ value: company._id, label: company.name }))}/>
