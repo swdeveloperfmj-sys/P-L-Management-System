@@ -35,6 +35,10 @@ router.get('/pnl', asyncRoute(async (req, res) => {
     else if (!mongoose.isValidObjectId(req.query[field])) throw fail(400, `Invalid ${field} filter.`);
     else match[field] = new mongoose.Types.ObjectId(req.query[field]);
   }
+  if (!match.company) {
+    const consolidationIds = await Company.find({ name: { $regex: /^\s*(?:COSOLIDATE|CONSOLIDATE)\s*$/i } }).distinct('_id');
+    if (consolidationIds.length) match.company = { $nin: consolidationIds };
+  }
   if (req.query.financialYear) match.financialYear = req.query.financialYear;
   if (req.query.month) match.month = Number(req.query.month);
   const mode = req.query.mode || 'both';
@@ -103,6 +107,7 @@ router.get('/:kind', asyncRoute(async (req, res) => {
   else if (kind === 'accruals') Model = AccrualEntry;
   else if (kind === 'actuals') Model = ActualEntry;
   else return ok(res.status(404), null);
+  if (kind === 'companies') query.name = { $not: /^\s*(?:COSOLIDATE|CONSOLIDATE)\s*$/i };
   for (const f of ['company', 'sbClass', 'financialYear', 'month', 'status']) if (req.query[f]) query[f] = req.query[f];
   const rows = await Model.find(query).populate(kind === 'sb-classes' ? 'company' : kind === 'accounts' ? 'company category' : ['accruals', 'actuals'].includes(kind) ? 'company sbClass accountCategory' : '').lean();
   const normalized = rows.map((r) => ({ ...r, id: r._id.toString(), amount: r.amount == null ? '' : Number(r.amount?.toString?.() || r.amount), company: r.company?.name || r.company || '', sbClass: r.sbClass?.name || r.sbClass || '', accountCategory: r.accountCategory?.name || r.accountCategory || '', category: r.category?.name || r.category || '', account: r.account?.description || r.account || '', companyCode: r.company?.code || '', sbClassCode: r.sbClass?.code || '', categoryCode: r.category?.code || r.accountCategory?.code || '', accountCategoryName: r.accountCategory?.name || '' }));
