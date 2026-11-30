@@ -10,6 +10,7 @@ import { asyncRoute, fail, ok } from '../utils/api.js';
 import { buildPnlRows } from '../utils/pnl-template.js';
 
 const router = express.Router();
+const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const templates = {
   companies: ['code', 'name', 'legalName', 'email', 'phone', 'currency'],
   'sb-classes': ['code', 'name', 'companyCode'],
@@ -30,6 +31,16 @@ router.get('/template/:kind', asyncRoute(async (req, res) => {
 }));
 router.get('/pnl', asyncRoute(async (req, res) => {
   const match = {};
+  let selectedCompanyNames = null;
+  if (req.query.company && req.query.companies) throw fail(400, 'Choose one company filter format.');
+  if (req.query.companies) {
+    const requestedIds = [...new Set(String(req.query.companies).split(',').map((id) => id.trim()).filter(Boolean))];
+    if (!requestedIds.length || requestedIds.length > 100 || requestedIds.some((id) => !mongoose.isValidObjectId(id))) throw fail(400, 'Select up to 100 valid companies.');
+    const selectedCompanies = await Company.find({ _id: { $in: requestedIds }, name: { $not: /^\s*(?:COSOLIDATE|CONSOLIDATE)\s*$/i } }).select('name').lean();
+    if (selectedCompanies.length !== requestedIds.length) throw fail(400, 'One or more selected companies are unavailable.');
+    selectedCompanyNames = selectedCompanies.map((company) => company.name);
+    match.company = { $in: selectedCompanies.map((company) => company._id) };
+  }
   for (const field of ['company', 'sbClass']) if (req.query[field]) {
     if (req.query[field] === 'none' && field === 'sbClass') match[field] = null;
     else if (!mongoose.isValidObjectId(req.query[field])) throw fail(400, `Invalid ${field} filter.`);
@@ -80,10 +91,19 @@ router.get('/pnl', asyncRoute(async (req, res) => {
     return [row.label, ...values];
   });
   const workbook = XLSX.utils.book_new();
-  const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  const scopeRows = selectedCompanyNames ? [
+    ['Consolidated Profit and Loss'],
+    [`Companies: ${selectedCompanyNames.join(', ')}`],
+    [`Financial year: ${req.query.financialYear || 'All years'}`],
+    [`Month: ${req.query.month ? monthNames[Number(req.query.month) - 1] || req.query.month : 'All months'}`],
+    []
+  ] : [];
+  const headerRow = scopeRows.length;
+  const worksheet = XLSX.utils.aoa_to_sheet([...scopeRows, headers, ...rows]);
   worksheet['!cols'] = [{ wch: 42 }, ...headers.slice(1).map(() => ({ wch: 18 }))];
-  for (let r = 1; r < rows.length + 1; r++) {
-    const row = pnlRows[r - 1];
+  for (let index = 0; index < rows.length; index++) {
+    const r = headerRow + index + 1;
+    const row = pnlRows[index];
     if (row?.kind === 'section') continue;
     for (let c = 1; c < headers.length; c++) {
       const cell = worksheet[XLSX.utils.encode_cell({ r, c })];

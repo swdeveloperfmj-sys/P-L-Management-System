@@ -1,42 +1,74 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Printer } from 'lucide-react';
+import { Download, Printer } from 'lucide-react';
 import { toast } from 'sonner';
-import { api, payload } from '../lib/api.js';
+import { api, downloadFile, payload } from '../lib/api.js';
+import { downloadProfitAndLossPdf } from '../lib/pdf.js';
 import PageTitle from '../components/PageTitle.jsx';
 import { Button, EmptyState, Panel, Select } from '../components/Ui.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { formatMoney } from '../lib/format.js';
 
-const lines = [
-  ['revenue', 'Revenue'],
-  ['cost_of_sales', 'Cost of Sales'],
-  ['grossProfit', 'Gross Profit'],
-  ['operating_expense', 'Operating Expenses'],
-  ['operatingProfit', 'Operating Profit'],
-  ['other_income', 'Other Income'],
-  ['other_expense', 'Other Expenses'],
-  ['netProfit', 'Net Profit / Loss']
-];
+const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function centsOf(value) {
+  const raw = String(value ?? '0');
+  const [whole = '0', fraction = ''] = raw.split('.');
+  const sign = whole.startsWith('-') ? -1n : 1n;
+  return BigInt(whole || 0) * 100n + sign * BigInt((fraction + '00').slice(0, 2));
+}
 
 function moneySum(values) {
-  const cents = values.reduce((total, value) => {
-    const raw = String(value ?? '0');
-    const [whole = '0', fraction = ''] = raw.split('.');
-    const sign = whole.startsWith('-') ? -1n : 1n;
-    return total + BigInt(whole || 0) * 100n + sign * BigInt((fraction + '00').slice(0, 2));
-  }, 0n);
+  const cents = values.reduce((total, value) => total + centsOf(value), 0n);
   const sign = cents < 0n ? '-' : '';
   const absolute = cents < 0n ? -cents : cents;
   return `${sign}${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`;
 }
 
+function percentageOf(numerator, denominator) {
+  const topValue = centsOf(numerator);
+  const bottomValue = centsOf(denominator);
+  if (bottomValue === 0n) return '0.00';
+  const negative = (topValue < 0n) !== (bottomValue < 0n);
+  const top = topValue < 0n ? -topValue : topValue;
+  const bottom = bottomValue < 0n ? -bottomValue : bottomValue;
+  const hundredths = (top * 10000n + bottom / 2n) / bottom;
+  return `${negative ? '-' : ''}${hundredths / 100n}.${String(hundredths % 100n).padStart(2, '0')}`;
+}
+
+const percentageRows = {
+  'discount-percent': ['discount', 'sales-mrp'],
+  'gross-profit-percent': ['gross-profit', 'net-income'],
+  'operating-profit-percent': ['operating-profit', 'net-income'],
+  'profit-after-finance-percent': ['profit-after-finance', 'net-income']
+};
+
 function combineReports(reports) {
-  return Object.fromEntries(['accrual', 'actual'].map((type) => [type, {
-    calculated: Object.fromEntries(lines.map(([field]) => [
-      field,
-      moneySum(reports.map((report) => report?.[type]?.calculated?.[field] ?? report?.[type]?.totals?.[field]))
-    ]))
-  }]));
+  const byType = Object.fromEntries(['accrual', 'actual'].map((type) => {
+    const byKey = new Map();
+    for (const report of reports) for (const row of report?.[type]?.pnlRows || []) {
+      if (!byKey.has(row.key)) byKey.set(row.key, { ...row, amounts: [] });
+      byKey.get(row.key).amounts.push(row.amount ?? '0.00');
+    }
+    const rows = [...byKey.values()].map((row) => ({
+      ...row,
+      amount: row.kind === 'section' ? '' : moneySum(row.amounts),
+      amounts: undefined
+    }));
+    const rowsByKey = new Map(rows.map((row) => [row.key, row]));
+    for (const [key, [numeratorKey, denominatorKey]] of Object.entries(percentageRows)) {
+      const row = rowsByKey.get(key);
+      if (row) row.amount = percentageOf(rowsByKey.get(numeratorKey)?.amount, rowsByKey.get(denominatorKey)?.amount);
+    }
+    return [type, rows];
+  }));
+  const rowsByKey = new Map();
+  for (const row of [...byType.accrual, ...byType.actual]) if (!rowsByKey.has(row.key)) rowsByKey.set(row.key, row);
+  const rows = [...rowsByKey.values()].map((row) => ({
+    ...row,
+    accrual: byType.accrual.find((item) => item.key === row.key)?.amount ?? '0.00',
+    actual: byType.actual.find((item) => item.key === row.key)?.amount ?? '0.00'
+  }));
+  return { accrual: { pnlRows: byType.accrual }, actual: { pnlRows: byType.actual }, rows };
 }
 
 export default function ConsolidatePage() {
@@ -45,6 +77,7 @@ export default function ConsolidatePage() {
   const [selectedCompanies, setSelectedCompanies] = useState([]);
   const [years, setYears] = useState([]);
   const [financialYear, setFinancialYear] = useState('');
+  const [month, setMonth] = useState('');
   const [lookupsLoading, setLookupsLoading] = useState(true);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState(null);
@@ -77,37 +110,75 @@ export default function ConsolidatePage() {
     let active = true;
     setLoading(true);
     setReport(null);
-    const params = financialYear ? { financialYear } : {};
-    Promise.all(companyIds.map((company) => api.get('/reports', { params: { ...params, company } })))
+    const params = { ...(financialYear ? { financialYear } : {}), ...(month ? { month } : {}) };
+    Promise.all(companyIds.map((company) => api.get('/pnl', { params: { ...params, company } })))
       .then((responses) => { if (active) setReport(combineReports(responses.map(payload))); })
       .catch((error) => { if (active) toast.error(error.userMessage); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [financialYear, lookupsLoading, selectedKey]);
+  }, [financialYear, lookupsLoading, month, selectedKey]);
 
   const allSelected = companies.length > 0 && selectedCompanies.length === companies.length;
   const toggleCompany = (id) => setSelectedCompanies((current) => current.includes(id)
     ? current.filter((companyId) => companyId !== id)
     : [...current, id]);
   const cash = (value) => formatMoney(value, currency);
+  const exportReport = async () => {
+    if (!report || !selectedKey) return;
+    try {
+      const yearLabel = financialYear ? financialYear.replace(/[^a-zA-Z0-9_-]/g, '-') : 'all-years';
+      const monthLabel = month ? months[Number(month) - 1].toLowerCase() : 'all-months';
+      await downloadFile('/export/pnl', `consolidated-pnl-${yearLabel}-${monthLabel}.xlsx`, {
+        companies: selectedKey,
+        ...(financialYear ? { financialYear } : {}),
+        ...(month ? { month } : {}),
+        mode: 'both'
+      });
+    } catch (error) { toast.error(error.userMessage); }
+  };
+  const exportPdf = () => {
+    if (!report || loading) return;
+    const yearLabel = financialYear ? financialYear.replace(/[^a-zA-Z0-9_-]/g, '-') : 'all-years';
+    const monthLabel = month ? months[Number(month) - 1].toLowerCase() : 'all-months';
+    try {
+      downloadProfitAndLossPdf({
+        rows: report.rows,
+        companies: companies.filter((company) => selectedCompanies.includes(company._id)),
+        financialYear,
+        month: month ? months[Number(month) - 1] : 'All months',
+        currency,
+        filename: `profit-and-loss-${yearLabel}-${monthLabel}.pdf`
+      });
+    } catch (error) { toast.error(error.message || 'Could not create the PDF.'); }
+  };
 
   return <>
     <PageTitle
       title="Consolidate"
-      description="View combined P&L totals across all companies or a selection of companies."
-      action={<Button variant="outline" onClick={() => window.print()} disabled={!report || loading}><Printer size={15}/> Print / PDF</Button>}
+      description="View every P&L line with combined ACC and ACT amounts for all companies or a selection."
+      action={<div className="no-print flex gap-2"><Button variant="outline" onClick={() => window.print()} disabled={!report || loading}><Printer size={15}/> Print</Button><Button variant="outline" onClick={exportPdf} disabled={!report || loading}><Download size={15}/> Download PDF</Button><Button variant="outline" onClick={exportReport} disabled={!report || loading}><Download size={15}/> Excel export</Button></div>}
     />
 
     <Panel className="no-print mb-4 p-4">
-      <div className="grid gap-4 sm:grid-cols-[minmax(220px,1fr)_2fr] sm:items-start">
-        <Select
-          label="Financial year"
-          value={financialYear}
-          onChange={(event) => setFinancialYear(event.target.value)}
-          placeholder="All years"
-          disabled={lookupsLoading}
-          options={years.map((year) => ({ value: year, label: year }))}
-        />
+      <div className="grid gap-4 sm:grid-cols-[minmax(300px,1fr)_2fr] sm:items-start">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Select
+            label="Financial year"
+            value={financialYear}
+            onChange={(event) => setFinancialYear(event.target.value)}
+            placeholder="All years"
+            disabled={lookupsLoading}
+            options={years.map((year) => ({ value: year, label: year }))}
+          />
+          <Select
+            label="Month"
+            value={month}
+            onChange={(event) => setMonth(event.target.value)}
+            placeholder="All months"
+            disabled={lookupsLoading}
+            options={months.map((name, index) => ({ value: String(index + 1), label: name }))}
+          />
+        </div>
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -131,8 +202,8 @@ export default function ConsolidatePage() {
 
     <Panel className="overflow-hidden print-card">
       <div className="border-b border-slate-100 px-5 py-4">
-        <h2 className="text-sm font-semibold text-ink">Consolidated P&amp;L summary</h2>
-        <p className="mt-1 text-xs text-slate-400">{allSelected ? 'All companies' : `${selectedCompanies.length} selected companies`} · {financialYear || 'All financial years'} · Accrual and Actual totals are shown separately.</p>
+        <h2 className="text-sm font-semibold text-ink">Consolidated P&amp;L statement</h2>
+        <p className="mt-1 text-xs text-slate-400">{allSelected ? 'All companies' : `${selectedCompanies.length} selected companies`} · {financialYear || 'All financial years'} · {month ? months[Number(month) - 1] : 'All months'} · Accrual and Actual amounts are shown separately.</p>
       </div>
       {!companies.length && !lookupsLoading
         ? <EmptyState title="No companies available" description="Add companies first to calculate consolidated totals."/>
@@ -145,14 +216,13 @@ export default function ConsolidatePage() {
             : <div className="overflow-x-auto">
               <table className="w-full min-w-[620px] text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-3 text-left">Description</th><th className="px-5 py-3 text-right">Accrual ({currency})</th><th className="px-5 py-3 text-right">Actual ({currency})</th></tr></thead>
-                <tbody>{lines.map(([field, label]) => {
-                  const accrual = report.accrual.calculated[field] || '0.00';
-                  const actual = report.actual.calculated[field] || '0.00';
-                  const emphasized = ['grossProfit', 'operatingProfit', 'netProfit'].includes(field);
-                  return <tr key={field} className={`${emphasized ? 'border-t border-slate-200 font-semibold' : 'border-t border-slate-100'} ${field === 'netProfit' ? 'bg-blue-50/70 text-ink' : 'text-slate-700'}`}>
-                    <td className="px-5 py-3">{label}</td>
-                    <td className={`px-5 py-3 text-right tabular-nums ${Number(accrual) < 0 ? 'text-rose-600' : ''}`}>{cash(accrual)}</td>
-                    <td className={`px-5 py-3 text-right tabular-nums ${Number(actual) < 0 ? 'text-rose-600' : ''}`}>{cash(actual)}</td>
+                <tbody>{report.rows.map((row) => {
+                  if (row.kind === 'section') return <tr key={row.key} className="border-t border-slate-200 bg-slate-50"><td colSpan={3} className="px-5 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-500">{row.label}</td></tr>;
+                  const emphasized = ['net-income', 'gross-profit', 'operating-profit', 'profit-after-finance'].includes(row.key) || row.kind === 'total';
+                  return <tr key={row.key} className={`${emphasized ? 'border-t border-slate-200 font-semibold' : 'border-t border-slate-100'} ${row.key === 'net-income' ? 'bg-blue-50/70 text-ink' : 'text-slate-700'}`}>
+                    <td className="px-5 py-2.5">{row.label}</td>
+                    <td className={`px-5 py-2.5 text-right tabular-nums ${Number(row.accrual) < 0 ? 'text-rose-600' : ''}`}>{row.kind === 'percentage' ? `${row.accrual}%` : cash(row.accrual)}</td>
+                    <td className={`px-5 py-2.5 text-right tabular-nums ${Number(row.actual) < 0 ? 'text-rose-600' : ''}`}>{row.kind === 'percentage' ? `${row.actual}%` : cash(row.actual)}</td>
                   </tr>;
                 })}</tbody>
               </table>
