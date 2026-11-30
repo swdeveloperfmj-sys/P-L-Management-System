@@ -41,7 +41,7 @@ const templateCategories = [
 const workbookCompanies = [
   'GMT WATCHES (PVT) LTD', 'TURRET LUXURY (PVT) LTD', 'DOTLINK INTERNATIONAL (PVT) LTD',
   'URBAN GO (PVT) LTD', 'URBAN TRENDZ (PVT) LTD', 'JOCKY SL', 'NA',
-  'ROYAL LANKA AGENCIES (PVT) LTD', 'JEWEL LAUREL (PVT) LTD', 'COSOLIDATE'
+  'ROYAL LANKA AGENCIES (PVT) LTD', 'JEWEL LAUREL (PVT) LTD'
 ].map((name, index) => ({ code: `WB-${String(index + 1).padStart(3, '0')}`, name, currency: 'LKR' }));
 for (const item of [...defaults, ...templateCategories]) await AccountCategory.updateOne({ code: item.code }, { $setOnInsert: item }, { upsert: true });
 for (const company of workbookCompanies) {

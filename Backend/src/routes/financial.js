@@ -51,7 +51,7 @@ export function calculate(t) {
   return { ...t, totalRevenue: t.revenue, totalCostOfSales: t.cost_of_sales, totalOperatingExpenses: t.operating_expense, totalOtherIncome: t.other_income, totalOtherExpenses: t.other_expense, totalExpenses: sum([t.cost_of_sales, t.operating_expense, t.other_expense]), grossProfit, operatingProfit, netProfit };
 }
 function negate(value) { return value.startsWith('-') ? value.slice(1) : `-${value}`; }
-function matchFrom(query) {
+async function matchFrom(query) {
   const match = {};
   for (const field of ['company', 'sbClass']) if (query[field]) {
     if (!mongoose.isValidObjectId(query[field])) throw fail(400, `Invalid ${field} filter.`);
@@ -59,13 +59,17 @@ function matchFrom(query) {
   }
   if (query.financialYear) match.financialYear = query.financialYear;
   if (query.month) match.month = Number(query.month);
+  if (!match.company) {
+    const consolidationIds = await Company.find({ name: { $regex: /^\s*(?:COSOLIDATE|CONSOLIDATE)\s*$/i } }).distinct('_id');
+    if (consolidationIds.length) match.company = { $nin: consolidationIds };
+  }
   return match;
 }
 
 const pnlHandler = asyncRoute(async (req, res) => {
   const mode = req.query.mode || 'both';
   if (!['accrual', 'actual', 'both'].includes(mode)) throw fail(400, 'Mode must be accrual, actual or both.');
-  const match = matchFrom(req.query);
+  const match = await matchFrom(req.query);
   const [acc, act] = await Promise.all([mode !== 'actual' ? totals(AccrualEntry, match) : null, mode !== 'accrual' ? totals(ActualEntry, match) : null]);
   const normalize = (result) => result && ({ ...result, calculated: calculate(result.totals), pnlRows: buildPnlRows(result.categories, result.totals) });
   return ok(res, { filters: match, accrual: normalize(acc), actual: normalize(act) });
@@ -149,7 +153,7 @@ const pnlEntryHandler = asyncRoute(async (req, res) => {
 router.post('/entries', pnlEntryHandler);
 
 const dashboardHandler = asyncRoute(async (req, res) => {
-  const match = matchFrom(req.query);
+  const match = await matchFrom(req.query);
   const mode = req.query.type === 'actual' ? 'actual' : 'accrual';
   const Model = mode === 'actual' ? ActualEntry : AccrualEntry;
   const [acc, act, chartRows] = await Promise.all([
@@ -171,7 +175,7 @@ const dashboardHandler = asyncRoute(async (req, res) => {
   for (const chart of charts) chart.profit = decimalAdd(chart.revenue, negate(chart.expenses));
   return ok(res, {
     selectedType: mode,
-    counts: { companies: await Company.countDocuments(), sbClasses: await SBClass.countDocuments() },
+    counts: { companies: await Company.countDocuments({ name: { $not: /^\s*(?:COSOLIDATE|CONSOLIDATE)\s*$/i } }), sbClasses: await SBClass.countDocuments() },
     totals: { accrual: calculate(acc.totals), actual: calculate(act.totals) },
     charts
   });
@@ -180,7 +184,7 @@ dashboardRouter.get('/', dashboardHandler);
 dashboardRouter.get('/dashboard', dashboardHandler);
 
 const reportsHandler = asyncRoute(async (req, res) => {
-  const match = matchFrom(req.query);
+  const match = await matchFrom(req.query);
   const [accrual, actual] = await Promise.all([totals(AccrualEntry, match), totals(ActualEntry, match)]);
   return ok(res, { accrual: { ...accrual, calculated: calculate(accrual.totals) }, actual: { ...actual, calculated: calculate(actual.totals) } });
 });
@@ -189,7 +193,7 @@ reportsRouter.get('/reports', reportsHandler);
 
 router.get('/details', asyncRoute(async (req, res) => {
   const Model = req.query.type === 'actual' ? ActualEntry : AccrualEntry;
-  const match = matchFrom(req.query);
+  const match = await matchFrom(req.query);
   if (req.query.accountCategory) {
     if (!mongoose.isValidObjectId(req.query.accountCategory)) throw fail(400, 'Invalid account category filter.');
     match.accountCategory = new mongoose.Types.ObjectId(req.query.accountCategory);

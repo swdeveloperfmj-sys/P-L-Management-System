@@ -1,11 +1,11 @@
 import { Suspense, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Activity, BarChart3, BookOpenCheck, Building2, ChevronLeft, ChevronRight, ClipboardList, Coins, FileSpreadsheet, LayoutDashboard, Menu, Settings, X } from 'lucide-react';
+import { Activity, BarChart3, BookOpenCheck, Building2, ChevronLeft, ChevronRight, ClipboardList, Coins, FileSpreadsheet, LayoutDashboard, Layers, Menu, Settings, X } from 'lucide-react';
 
 const groups = [
   { label: 'OVERVIEW', links: [{ to: '/', label: 'Dashboard', icon: LayoutDashboard }] },
   { label: 'ORGANIZATION', links: [{ to: '/companies', label: 'Companies', icon: Building2 }, { to: '/account-categories', label: 'Account Categories', icon: BookOpenCheck }, { to: '/accounts', label: 'Accounts', icon: Coins }] },
-  { label: 'FINANCIALS', links: [{ to: '/pnl', label: 'P&L Statement', icon: BarChart3 }, { to: '/reports', label: 'Reports', icon: ClipboardList }] },
+  { label: 'FINANCIALS', links: [{ to: '/pnl', label: 'P&L Statement', icon: BarChart3 }, { to: '/reports', label: 'Reports', icon: ClipboardList }, { to: '/consolidate', label: 'Consolidate', icon: Layers }] },
   { label: 'TOOLS', links: [{ to: '/import-export', label: 'Import & Export', icon: FileSpreadsheet }, { to: '/settings', label: 'Settings', icon: Settings }] }
 ];
 const pageTitles = Object.fromEntries(groups.flatMap((g) => g.links.map((l) => [l.to, l.label])));
