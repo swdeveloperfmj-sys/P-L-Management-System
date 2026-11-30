@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, Lock, Printer, Save, Unlock } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Lock, Printer, Unlock } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, downloadFile, payload } from '../lib/api.js';
 import PageTitle from '../components/PageTitle.jsx';
@@ -136,22 +136,25 @@ export default function PnlPage() {
   const selectedCompany = companies.find((company) => company._id === lockedFilters?.company);
 
   return <>
-    <PageTitle title="P&L Statement" description="Select a company and month, lock the details, then enter ACC and ACT amounts here." action={<div className="flex gap-2"><Button variant="outline" onClick={() => window.print()} disabled={!locked}><Printer size={15}/> Print / PDF</Button><Button variant="outline" onClick={exportStatement} disabled={!locked}><Download size={15}/> Excel export</Button></div>}/>
+    <PageTitle title="P&L Statement" description="Select a company, financial year and month, then enter ACC and ACT amounts here." action={<div className="flex gap-2"><Button variant="outline" onClick={() => window.print()} disabled={!locked}><Printer size={15}/> Print / PDF</Button><Button variant="outline" onClick={exportStatement} disabled={!locked}><Download size={15}/> Excel export</Button></div>}/>
     <Panel className="no-print mb-4 p-4">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_auto] lg:items-end">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr] lg:items-end">
         <Select label="Company" value={filters.company} onChange={updateFilter('company')} placeholder="Select company" disabled={locked || lookupsLoading} options={companies.map((company) => ({ value: company._id, label: company.name }))}/>
         <Input label="Financial year" value={filters.financialYear} onChange={updateFilter('financialYear')} placeholder="2026 or 2026-27" disabled={locked}/>
         <Select label="Month" value={filters.month} onChange={updateFilter('month')} placeholder="Select month" disabled={locked} options={monthOptions.map((month, index) => ({ value: String(index + 1), label: month }))}/>
-        {locked ? <Button variant="outline" onClick={unlockDetails}><Unlock size={15}/> Unlock details</Button> : <Button onClick={lockDetails} disabled={lookupsLoading}><Lock size={15}/> Lock details</Button>}
       </div>
-      {locked && <p className="mt-3 text-xs text-slate-500">Locked for <strong>{selectedCompany?.name}</strong> · {monthOptions[Number(lockedFilters.month) - 1]} {lockedFilters.financialYear}. Unlock to change the company or reporting period.</p>}
+      <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-sm text-slate-500">{locked ? <>Period locked for <strong>{selectedCompany?.name}</strong> · {monthOptions[Number(lockedFilters.month) - 1]} {lockedFilters.financialYear}. ACC and ACT fields are below.</> : 'Choose a company, financial year and month, then open the ACC and ACT fields below.'}</p>
+        {locked
+          ? <Button type="button" variant="outline" className="min-h-11 min-w-44 shrink-0" onClick={unlockDetails}><Unlock size={16}/><span>Change period</span></Button>
+          : <Button type="button" className="min-h-11 min-w-52 shrink-0 bg-blue-700 px-5 text-base font-semibold shadow-md hover:bg-blue-800" onClick={lockDetails}><Lock size={17}/><span>Lock details &amp; continue</span></Button>}
+      </div>
     </Panel>
 
     {!locked ? <Panel><EmptyState title="Choose and lock a reporting period" description="Select the company, financial year and month above, then click Lock details to load the P&L input lines."/></Panel> : <>
       <Panel className="no-print mb-4 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div><h2 className="text-sm font-semibold text-ink">Enter P&L values</h2><p className="mt-1 text-xs text-slate-400">Enter the detail lines below. ACC and ACT are saved separately; calculated totals appear in the statement.</p></div>
-          <Button onClick={saveStatement} disabled={saving || loading || !data || !entryCategories.length}><Save size={15}/>{saving ? 'Saving…' : 'Save ACC + ACT'}</Button>
         </div>
         {!entryCategories.length ? <EmptyState title="P&L fields are not set up" description="Run npm run seed from the project folder to add the workbook P&L lines."/> : <div className="overflow-x-auto">
           <table className="w-full min-w-[620px] text-sm">
@@ -163,6 +166,9 @@ export default function PnlPage() {
           </table>
         </div>}
         <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-3 text-xs text-slate-400">Leave a line empty when there is no amount. Cost and expense amounts are entered as positive values; credits can be negative.</div>
+        <div className="flex justify-end border-t border-slate-100 px-5 py-4">
+          <Button onClick={saveStatement} disabled={saving || loading || !data || !entryCategories.length}>{saving ? 'SAVING...' : 'SAVE'}</Button>
+        </div>
       </Panel>
 
       <Panel className="print-card overflow-hidden">
