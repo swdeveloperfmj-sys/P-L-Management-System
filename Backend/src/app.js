@@ -51,4 +51,12 @@ app.use('/api/export', exportsRouter);
 app.use('/api/settings', settingsRouter);
 app.use(notFound);
 app.use(errorHandler);
+
+app.get('/', (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: 'P&L API is running successfully'
+  });
+});
+
 export default app;
