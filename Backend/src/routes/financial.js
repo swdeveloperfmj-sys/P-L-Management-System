@@ -208,7 +208,7 @@ router.get('/details', asyncRoute(async (req, res) => {
     if (!mongoose.isValidObjectId(req.query.accountCategory)) throw fail(400, 'Invalid account category filter.');
     match.accountCategory = new mongoose.Types.ObjectId(req.query.accountCategory);
   }
-  const rows = await Model.find({ ...match, status: 'posted' }).populate('accountCategory').sort('accountCode accountDescription').lean();
+  const rows = await Model.find({ ...match, status: 'posted' }).populate('accountCategory company sbClass account').sort('financialYear month company sbClass accountCode accountDescription').lean();
   return ok(res, rows.map((row) => ({ ...row, amount: row.amount?.toString?.() || row.amount })));
 }));
 export default router;
