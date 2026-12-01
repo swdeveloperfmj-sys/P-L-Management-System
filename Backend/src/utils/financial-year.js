@@ -46,9 +46,60 @@ export function financialMonthMatch(query) {
   return { month: { $lte: toMonth } };
 }
 
+export function financialPeriodMatch(query) {
+  const fromYear = query.periodFromYear ? String(query.periodFromYear) : '';
+  const fromMonth = query.periodFromMonth ? String(query.periodFromMonth) : '';
+  const toYear = query.periodToYear ? String(query.periodToYear) : '';
+  const toMonth = query.periodToMonth ? String(query.periodToMonth) : '';
+  const hasFrom = Boolean(fromYear || fromMonth);
+  const hasTo = Boolean(toYear || toMonth);
+  if (!hasFrom && !hasTo) return null;
+  if (query.financialYear || query.financialYearFrom || query.financialYearTo || query.month || query.monthFrom || query.monthTo) {
+    throw fail(400, 'Choose either reporting period dates or separate year and month filters.');
+  }
+  if ((hasFrom && (!fromYear || !fromMonth)) || (hasTo && (!toYear || !toMonth))) {
+    throw fail(400, 'Choose both the financial year and month for each reporting period.');
+  }
+  for (const year of [fromYear, toYear].filter(Boolean)) {
+    if (!yearPattern.test(year)) throw fail(400, 'Financial year format must be YYYY or YYYY-YY.');
+  }
+  const parseMonth = (month) => {
+    const value = Number(month);
+    if (!Number.isInteger(value) || value < 1 || value > 12) throw fail(400, 'Month must be between 1 and 12.');
+    return value;
+  };
+  const fromMonthNumber = hasFrom ? parseMonth(fromMonth) : null;
+  const toMonthNumber = hasTo ? parseMonth(toMonth) : null;
+  if (hasFrom && hasTo) {
+    const yearOrder = fromYear.localeCompare(toYear, undefined, { numeric: true });
+    if (yearOrder > 0 || (yearOrder === 0 && fromMonthNumber > toMonthNumber)) {
+      throw fail(400, 'From reporting period must be before or equal to To reporting period.');
+    }
+    if (yearOrder === 0) return { financialYear: fromYear, month: { $gte: fromMonthNumber, $lte: toMonthNumber } };
+    return { $or: [
+      { financialYear: fromYear, month: { $gte: fromMonthNumber } },
+      { financialYear: { $gt: fromYear, $lt: toYear } },
+      { financialYear: toYear, month: { $lte: toMonthNumber } }
+    ] };
+  }
+  if (hasFrom) return { $or: [
+    { financialYear: { $gt: fromYear } },
+    { financialYear: fromYear, month: { $gte: fromMonthNumber } }
+  ] };
+  return { $or: [
+    { financialYear: { $lt: toYear } },
+    { financialYear: toYear, month: { $lte: toMonthNumber } }
+  ] };
+}
+
 export function financialYearLabel(query) {
   const exact = query.financialYear ? String(query.financialYear) : '';
   if (exact) return exact;
+  const periodFrom = query.periodFromYear ? String(query.periodFromYear) : '';
+  const periodTo = query.periodToYear ? String(query.periodToYear) : '';
+  if (periodFrom && periodTo) return periodFrom === periodTo ? periodFrom : `${periodFrom} to ${periodTo}`;
+  if (periodFrom) return `${periodFrom} onward`;
+  if (periodTo) return `Through ${periodTo}`;
   const from = query.financialYearFrom ? String(query.financialYearFrom) : '';
   const to = query.financialYearTo ? String(query.financialYearTo) : '';
   if (from && to) return from === to ? from : `${from} to ${to}`;

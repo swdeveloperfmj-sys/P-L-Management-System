@@ -9,7 +9,7 @@ import AccountCategory from '../models/AccountCategory.js';
 import mongoose from 'mongoose';
 import { asyncRoute, fail, ok } from '../utils/api.js';
 import { buildPnlRows } from '../utils/pnl-template.js';
-import { financialMonthMatch, financialYearLabel, financialYearMatch } from '../utils/financial-year.js';
+import { financialMonthMatch, financialPeriodMatch, financialYearLabel, financialYearMatch } from '../utils/financial-year.js';
 
 const router = express.Router();
 const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -52,7 +52,9 @@ router.get('/pnl', asyncRoute(async (req, res) => {
     const consolidationIds = await Company.find({ name: { $regex: /^\s*(?:COSOLIDATE|CONSOLIDATE)\s*$/i } }).distinct('_id');
     if (consolidationIds.length) match.company = { $nin: consolidationIds };
   }
-  Object.assign(match, financialYearMatch(req.query) || {}, financialMonthMatch(req.query) || {});
+  const periodMatch = financialPeriodMatch(req.query);
+  if (periodMatch) Object.assign(match, periodMatch);
+  else Object.assign(match, financialYearMatch(req.query) || {}, financialMonthMatch(req.query) || {});
   if (!selectedCompanyNames && match.company && !Array.isArray(match.company)) {
     const selectedCompany = await Company.findById(match.company).select('name').lean();
     selectedCompanyNames = selectedCompany ? [selectedCompany.name] : [];
@@ -121,12 +123,19 @@ router.get('/pnl', asyncRoute(async (req, res) => {
     return [row.label, ...values];
   });
   const workbook = XLSX.utils.book_new();
-  const hasPeriodFilter = Boolean(req.query.financialYear || req.query.financialYearFrom || req.query.financialYearTo || req.query.month || req.query.monthFrom || req.query.monthTo);
-  const selectedMonthLabel = req.query.month
-    ? monthNames[Number(req.query.month) - 1] || req.query.month
-    : req.query.monthFrom || req.query.monthTo
-      ? `${req.query.monthFrom ? monthNames[Number(req.query.monthFrom) - 1] : 'January'} to ${req.query.monthTo ? monthNames[Number(req.query.monthTo) - 1] : 'December'}`
-      : 'All months';
+  const hasPeriodFilter = Boolean(req.query.financialYear || req.query.financialYearFrom || req.query.financialYearTo || req.query.month || req.query.monthFrom || req.query.monthTo || req.query.periodFromYear || req.query.periodToYear);
+  const periodName = (year, month) => `${monthNames[Number(month) - 1] || month} ${year}`;
+  const selectedMonthLabel = req.query.periodFromYear || req.query.periodToYear
+    ? req.query.periodFromYear && req.query.periodToYear
+      ? `${periodName(req.query.periodFromYear, req.query.periodFromMonth)} to ${periodName(req.query.periodToYear, req.query.periodToMonth)}`
+      : req.query.periodFromYear
+        ? `${periodName(req.query.periodFromYear, req.query.periodFromMonth)} onward`
+        : `Through ${periodName(req.query.periodToYear, req.query.periodToMonth)}`
+    : req.query.month
+      ? monthNames[Number(req.query.month) - 1] || req.query.month
+      : req.query.monthFrom || req.query.monthTo
+        ? `${req.query.monthFrom ? monthNames[Number(req.query.monthFrom) - 1] : 'January'} to ${req.query.monthTo ? monthNames[Number(req.query.monthTo) - 1] : 'December'}`
+        : 'All months';
   const scopeRows = selectedCompanyNames || selectedSBClassName || hasPeriodFilter || selectedItems.length ? [
     ['Profit and Loss Report'],
     ...(selectedCompanyNames ? [[`Companies: ${selectedCompanyNames.join(', ')}`]] : []),

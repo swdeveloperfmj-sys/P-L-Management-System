@@ -4,7 +4,8 @@ import { toast } from 'sonner';
 import { api, downloadFile, payload } from '../lib/api.js';
 import { downloadProfitAndLossPdf } from '../lib/pdf.js';
 import PageTitle from '../components/PageTitle.jsx';
-import { Button, EmptyState, Input, Panel, Select } from '../components/Ui.jsx';
+import { Button, EmptyState, Panel, Select } from '../components/Ui.jsx';
+import ReportingPeriodPicker from '../components/ReportingPeriodPicker.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { formatMoney } from '../lib/format.js';
 
@@ -200,11 +201,10 @@ export default function PnlPage() {
   return <>
     <PageTitle title="P&L Statement" description="Select a company and sub-company, choose a period, then enter ACC and ACT amounts." action={<div className="no-print flex gap-2"><Button variant="outline" onClick={() => window.print()} disabled={!locked}><Printer size={15}/> Print</Button><Button variant="outline" onClick={exportPdf} disabled={!locked || loading || !data}><Download size={15}/> Download PDF</Button><Button variant="outline" onClick={exportStatement} disabled={!locked}><Download size={15}/> Excel export</Button></div>}/>
     <Panel className="no-print mb-4 p-4">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1.3fr_1fr_1fr] lg:items-end">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1.3fr_1.3fr] lg:items-end">
         <Select label="Company" value={filters.company} onChange={updateFilter('company')} placeholder="Select company" disabled={locked || lookupsLoading} options={companies.map((company) => ({ value: company._id, label: company.name }))}/>
         <Select label="Sub-company" value={filters.sbClass} onChange={updateFilter('sbClass')} placeholder="Choose sub-company" disabled={locked || !filters.company || subCompaniesLoading} options={[{ value: 'none', label: 'Company-wide (no sub-company)' }, ...subCompanies.map((subCompany) => ({ value: subCompany._id, label: subCompany.name }))]}/>
-        <Input label="Financial year" value={filters.financialYear} onChange={updateFilter('financialYear')} placeholder="2026 or 2026-27" disabled={locked}/>
-        <Select label="Month" value={filters.month} onChange={updateFilter('month')} placeholder="Select month" disabled={locked} options={monthOptions.map((month, index) => ({ value: String(index + 1), label: month }))}/>
+        <ReportingPeriodPicker financialYear={filters.financialYear} month={filters.month} onChange={(period) => setFilters((current) => ({ ...current, ...period }))} disabled={locked}/>
       </div>
       <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-slate-500">{locked ? <>Period locked for <strong>{selectedCompany?.name}</strong> · <strong>{selectedSubCompany?.name || 'Company-wide'}</strong> · {monthOptions[Number(lockedFilters.month) - 1]} {lockedFilters.financialYear}. ACC and ACT fields are below.</> : 'Choose a company and sub-company, financial year and month, then open the ACC and ACT fields below.'}</p>
@@ -214,7 +214,7 @@ export default function PnlPage() {
       </div>
     </Panel>
 
-    {!locked ? <Panel><EmptyState title="Choose and lock a reporting period" description="Select the company, financial year and month above, then click Lock details to load the P&L input lines."/></Panel> : <>
+    {!locked ? <Panel><EmptyState title="Choose and lock a reporting period" description="Select the company and sub-company, choose the financial year and month from the calendar, then click Lock details to load the P&L input lines."/></Panel> : <>
       <Panel className="no-print mb-4 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div><h2 className="text-sm font-semibold text-ink">Enter P&L values</h2><p className="mt-1 text-xs text-slate-400">Enter the detail lines below. ACC and ACT are saved separately; calculated totals appear in the statement.</p></div>
