@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { Eye, Pencil, Plus, Power, Trash2 } from 'lucide-react';
+import { Eye, Layers, Pencil, Plus, Power, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, payload } from '../lib/api.js';
 import PageTitle from '../components/PageTitle.jsx';
@@ -43,8 +43,87 @@ function ResourceEditor({ config, initial, onSave, onClose, readOnly = false }) 
   </form>;
 }
 
+function SubCompanyManager({ company }) {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [editing, setEditing] = useState(null);
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+
+  useEffect(() => {
+    let current = true;
+    setLoading(true);
+    api.get(`/companies/${company._id}/sb-classes`)
+      .then((response) => { if (current) setRows(payload(response)); })
+      .catch((error) => { if (current) toast.error(error.userMessage); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [company._id, refreshKey]);
+
+  const resetForm = () => { setEditing(null); setCode(''); setName(''); setDescription(''); };
+  const editRow = (row) => { setEditing(row); setCode(row.code || ''); setName(row.name || ''); setDescription(row.description || ''); };
+  const save = async (event) => {
+    event.preventDefault();
+    if (!name.trim()) { toast.error('Enter a sub-company name.'); return; }
+    setSaving(true);
+    try {
+      let assignedCode = code.trim().toUpperCase();
+      if (!assignedCode) {
+        const baseCode = `${company.code}-${name}`.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toUpperCase().slice(0, 60) || `COMPANY-SUB-${rows.length + 1}`;
+        const usedCodes = new Set(rows.filter((row) => row._id !== editing?._id).map((row) => row.code.toUpperCase()));
+        assignedCode = baseCode;
+        let suffix = 2;
+        while (usedCodes.has(assignedCode)) { const tail = `-${suffix++}`; assignedCode = `${baseCode.slice(0, 60 - tail.length)}${tail}`; }
+      }
+      const body = { code: assignedCode, name: name.trim(), description: description.trim(), company: company._id, isActive: editing?.isActive ?? true };
+      if (editing) await api.put(`/sb-classes/${editing._id}`, body);
+      else await api.post('/sb-classes', body);
+      toast.success(`Sub-company ${editing ? 'updated' : 'added'} for ${company.name}.`);
+      resetForm();
+      setRefreshKey((value) => value + 1);
+    } catch (error) { toast.error(error.userMessage); }
+    finally { setSaving(false); }
+  };
+  const toggle = async (row) => {
+    try {
+      await api.put(`/sb-classes/${row._id}`, { code: row.code, name: row.name, description: row.description || '', company: company._id, isActive: !row.isActive });
+      toast.success(`Sub-company ${row.isActive ? 'deactivated' : 'activated'}.`);
+      setRefreshKey((value) => value + 1);
+    } catch (error) { toast.error(error.userMessage); }
+  };
+  const remove = async (row) => {
+    if (!window.confirm(`Delete sub-company “${row.name}”?`)) return;
+    try {
+      await api.delete(`/sb-classes/${row._id}`);
+      toast.success('Sub-company deleted.');
+      if (editing?._id === row._id) resetForm();
+      setRefreshKey((value) => value + 1);
+    } catch (error) { toast.error(error.userMessage); }
+  };
+
+  return <div className="space-y-5">
+    <div className="rounded-lg bg-blue-50 px-4 py-3 text-sm text-blue-800">Sub-companies added here belong to <strong>{company.name}</strong> and can be selected in P&amp;L and report filters.</div>
+    <form onSubmit={save} className="rounded-xl border border-slate-200 p-4">
+      <h3 className="mb-3 text-sm font-semibold text-ink">{editing ? 'Edit sub-company' : 'Add sub-company'}</h3>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Input label="Sub-company code (optional)" value={code} onChange={(event) => setCode(event.target.value)} maxLength={60} hint="Leave blank to generate a code from the name." placeholder="Auto-generated if blank" />
+        <Input label="Sub-company name" value={name} onChange={(event) => setName(event.target.value)} maxLength={180} required placeholder="Enter name" />
+        <div className="sm:col-span-2"><Input label="Description (optional)" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Add a note" /></div>
+      </div>
+      <div className="mt-4 flex justify-end gap-2">{editing && <Button type="button" variant="outline" onClick={resetForm}>Cancel edit</Button>}<Button type="submit" disabled={saving}>{saving ? 'Saving…' : editing ? 'Save changes' : 'Add sub-company'}</Button></div>
+    </form>
+    <div>
+      <div className="mb-2 flex items-center justify-between"><h3 className="text-sm font-semibold text-ink">Assigned sub-companies</h3><span className="text-xs text-slate-400">{rows.length} total</span></div>
+      {loading ? <Loading label="Loading sub-companies"/> : rows.length === 0 ? <EmptyState title="No sub-companies assigned" description="Add one above to make it available for this company."/> : <div className="overflow-x-auto rounded-xl border border-slate-200"><table className="w-full min-w-[560px] text-left text-sm"><thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-400"><tr><th className="px-3 py-2.5 font-semibold">Code</th><th className="px-3 py-2.5 font-semibold">Sub-company</th><th className="px-3 py-2.5 font-semibold">Status</th><th className="px-3 py-2.5 text-right font-semibold">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row) => <tr key={row._id}><td className="px-3 py-3 text-slate-500">{row.code}</td><td className="px-3 py-3 font-medium text-slate-700">{row.name}</td><td className="px-3 py-3"><span className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${row.isActive === false ? 'bg-slate-100 text-slate-500' : 'bg-emerald-50 text-emerald-700'}`}>{row.isActive === false ? 'Inactive' : 'Active'}</span></td><td className="px-3 py-2"><div className="flex justify-end gap-1"><button title="Edit sub-company" onClick={() => editRow(row)} className="rounded-md p-2 text-slate-400 hover:bg-slate-100 hover:text-blue-600"><Pencil size={15}/></button><button title={row.isActive ? 'Deactivate' : 'Activate'} onClick={() => toggle(row)} className="rounded-md p-2 text-slate-400 hover:bg-slate-100 hover:text-amber-600"><Power size={15}/></button><button title="Delete sub-company" onClick={() => remove(row)} className="rounded-md p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={15}/></button></div></td></tr>)}</tbody></table></div>}
+    </div>
+  </div>;
+}
+
 export function ResourcePage({ path }) {
-  const config = configByPath[path]; const [rows, setRows] = useState([]); const [loading, setLoading] = useState(true); const [search, setSearch] = useState(''); const [modal, setModal] = useState(null);
+  const config = configByPath[path]; const [rows, setRows] = useState([]); const [loading, setLoading] = useState(true); const [search, setSearch] = useState(''); const [modal, setModal] = useState(null); const [subCompanyCompany, setSubCompanyCompany] = useState(null);
   const load = () => { setLoading(true); api.get(config.endpoint, { params: { limit: 100, search } }).then((r) => setRows(payload(r))).catch((e) => toast.error(e.userMessage)).finally(() => setLoading(false)); };
   useEffect(() => { const id = setTimeout(load, 150); return () => clearTimeout(id); }, [config.endpoint, search]);
   const fieldsByKey = useMemo(() => Object.fromEntries(config.fields.map((f) => [f.name, f])), [config]);
@@ -54,8 +133,9 @@ export function ResourcePage({ path }) {
   return <>
     <PageTitle title={config.title} description={config.description} action={<Button onClick={() => setModal({ mode: 'new' })}><Plus size={16}/> Add {config.noun}</Button>}/>
     <Panel><div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between"><SearchBox value={search} onChange={(e) => setSearch(e.target.value)}/><div className="text-xs text-slate-400">{rows.length} records</div></div>
-      {loading ? <Loading/> : rows.length === 0 ? <EmptyState title={search ? 'No matching records' : `No ${config.title.toLowerCase()} yet`} description={search ? 'Try a different search term.' : `Add a ${config.noun} or import data from Excel.`}/> : <div className="overflow-x-auto"><table className="w-full min-w-[690px] text-left text-sm"><thead className="sticky top-0 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-400"><tr>{config.columns.map(([, label]) => <th key={label} className="px-4 py-3 font-semibold">{label}</th>)}<th className="px-4 py-3 font-semibold">Status</th><th className="px-4 py-3 text-right font-semibold">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row) => <tr key={row._id} className="hover:bg-slate-50/80">{config.columns.map(([field]) => <td key={field} className="max-w-[250px] truncate px-4 py-3.5 text-slate-600">{display(row, field)}</td>)}<td className="px-4 py-3.5"><span className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${row.isActive === false ? 'bg-slate-100 text-slate-500' : 'bg-emerald-50 text-emerald-700'}`}>{row.isActive === false ? 'Inactive' : 'Active'}</span></td><td className="px-4 py-3.5"><div className="flex justify-end gap-1"><button title="View" onClick={() => setModal({ mode: 'view', row })} className="rounded-md p-2 text-slate-400 hover:bg-slate-100 hover:text-blue-600"><Eye size={16}/></button><button title="Edit" onClick={() => setModal({ mode: 'edit', row })} className="rounded-md p-2 text-slate-400 hover:bg-slate-100 hover:text-blue-600"><Pencil size={16}/></button><button title={row.isActive ? 'Deactivate' : 'Activate'} onClick={() => toggle(row)} className="rounded-md p-2 text-slate-400 hover:bg-slate-100 hover:text-amber-600"><Power size={16}/></button><button title="Delete" onClick={() => remove(row)} className="rounded-md p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={16}/></button></div></td></tr>)}</tbody></table></div>}
+      {loading ? <Loading/> : rows.length === 0 ? <EmptyState title={search ? 'No matching records' : `No ${config.title.toLowerCase()} yet`} description={search ? 'Try a different search term.' : `Add a ${config.noun} or import data from Excel.`}/> : <div className="overflow-x-auto"><table className="w-full min-w-[690px] text-left text-sm"><thead className="sticky top-0 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-400"><tr>{config.columns.map(([, label]) => <th key={label} className="px-4 py-3 font-semibold">{label}</th>)}<th className="px-4 py-3 font-semibold">Status</th><th className="px-4 py-3 text-right font-semibold">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{rows.map((row) => <tr key={row._id} className="hover:bg-slate-50/80">{config.columns.map(([field]) => <td key={field} className="max-w-[250px] truncate px-4 py-3.5 text-slate-600">{display(row, field)}</td>)}<td className="px-4 py-3.5"><span className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${row.isActive === false ? 'bg-slate-100 text-slate-500' : 'bg-emerald-50 text-emerald-700'}`}>{row.isActive === false ? 'Inactive' : 'Active'}</span></td><td className="px-4 py-3.5"><div className="flex justify-end gap-1">{path === '/companies' && <button title="Manage sub-companies" onClick={() => setSubCompanyCompany(row)} className="rounded-md p-2 text-slate-400 hover:bg-blue-50 hover:text-blue-600"><Layers size={16}/></button>}<button title="View" onClick={() => setModal({ mode: 'view', row })} className="rounded-md p-2 text-slate-400 hover:bg-slate-100 hover:text-blue-600"><Eye size={16}/></button><button title="Edit" onClick={() => setModal({ mode: 'edit', row })} className="rounded-md p-2 text-slate-400 hover:bg-slate-100 hover:text-blue-600"><Pencil size={16}/></button><button title={row.isActive ? 'Deactivate' : 'Activate'} onClick={() => toggle(row)} className="rounded-md p-2 text-slate-400 hover:bg-slate-100 hover:text-amber-600"><Power size={16}/></button><button title="Delete" onClick={() => remove(row)} className="rounded-md p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={16}/></button></div></td></tr>)}</tbody></table></div>}
     </Panel>
     {modal && <Modal title={`${modal.mode === 'new' ? 'Add' : modal.mode === 'edit' ? 'Edit' : 'View'} ${config.noun}`} onClose={() => setModal(null)}><ResourceEditor config={config} initial={modal.mode === 'new' ? blank(config) : valuesFor(modal.row, config)} readOnly={modal.mode === 'view'} onSave={save} onClose={() => setModal(null)}/></Modal>}
+    {subCompanyCompany && <Modal title={`Sub-companies — ${subCompanyCompany.name}`} onClose={() => setSubCompanyCompany(null)} wide><SubCompanyManager key={subCompanyCompany._id} company={subCompanyCompany}/></Modal>}
   </>;
 }
