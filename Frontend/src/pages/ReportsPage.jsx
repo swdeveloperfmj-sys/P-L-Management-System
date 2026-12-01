@@ -7,8 +7,8 @@ import { Button, Panel, Select } from '../components/Ui.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { formatMoney } from '../lib/format.js';
 
-const lines = [['revenue', 'Revenue'], ['cost_of_sales', 'Cost of Sales'], ['grossProfit', 'Gross Profit'], ['operating_expense', 'Operating Expenses'], ['operatingProfit', 'Operating Profit'], ['other_income', 'Other Income'], ['other_expense', 'Other Expenses'], ['netProfit', 'Net Profit / Loss']];
 const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const types = ['accrual', 'actual'];
 
 export default function ReportsPage() {
   const { currency } = useSettings();
@@ -18,9 +18,7 @@ export default function ReportsPage() {
   const [subCompanies, setSubCompanies] = useState([]);
   const [years, setYears] = useState([]);
   const [report, setReport] = useState(null);
-  const [details, setDetails] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [detailsLoading, setDetailsLoading] = useState(true);
   const [subCompaniesLoading, setSubCompaniesLoading] = useState(false);
 
   useEffect(() => {
@@ -47,24 +45,11 @@ export default function ReportsPage() {
   useEffect(() => {
     let active = true;
     setReport(null);
-    setDetails([]);
     setLoading(true);
-    setDetailsLoading(true);
     api.get('/reports', { params: query })
       .then((response) => { if (active) setReport(payload(response)); })
       .catch((error) => { if (active) toast.error(error.userMessage); })
       .finally(() => { if (active) setLoading(false); });
-    Promise.all([
-      api.get('/pnl/details', { params: { ...query, type: 'accrual' } }),
-      api.get('/pnl/details', { params: { ...query, type: 'actual' } })
-    ]).then(([accrualResponse, actualResponse]) => {
-      if (!active) return;
-      setDetails([
-        ...payload(accrualResponse).map((row) => ({ ...row, entryType: 'ACC' })),
-        ...payload(actualResponse).map((row) => ({ ...row, entryType: 'ACT' }))
-      ]);
-    }).catch((error) => { if (active) toast.error(error.userMessage); })
-      .finally(() => { if (active) setDetailsLoading(false); });
     return () => { active = false; };
   }, [query]);
 
@@ -85,8 +70,15 @@ export default function ReportsPage() {
     catch (error) { toast.error(error.userMessage); }
   };
 
+  const rowsByType = Object.fromEntries(types.map((type) => [type, new Map((report?.[type]?.pnlRows || []).map((row) => [row.key, row]))]));
+  const statementRows = [];
+  const seenRows = new Set();
+  for (const type of types) for (const row of report?.[type]?.pnlRows || []) {
+    if (!seenRows.has(row.key)) { statementRows.push(row); seenRows.add(row.key); }
+  }
+
   return <>
-    <PageTitle title="Reports" description="Review and export summary totals and transaction details by company, sub-company and period." action={<Button variant="outline" onClick={exportReport}><Download size={15}/> Export report</Button>}/>
+    <PageTitle title="Reports" description="Review and export the detailed P&L statement by company, sub-company and period." action={<Button variant="outline" onClick={exportReport}><Download size={15}/> Export report</Button>}/>
     <Panel className="mb-4 p-4"><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
       <Select label="Company" value={filters.company} onChange={update('company')} placeholder="All companies" options={companies.map((company) => ({ value: company._id, label: company.name }))}/>
       <Select label="Sub-company" value={filters.sbClass} onChange={update('sbClass')} placeholder="All sub-companies" disabled={!filters.company || subCompaniesLoading} options={[{ value: 'none', label: 'Company-wide (no sub-company)' }, ...subCompanies.map((subCompany) => ({ value: subCompany._id, label: subCompany.name }))]}/>
@@ -95,10 +87,21 @@ export default function ReportsPage() {
       <Select label="Month" value={filters.month} onChange={update('month')} placeholder="All months" options={months.map((month, index) => ({ value: String(index + 1), label: month }))}/>
     </div></Panel>
 
-    <Panel className="mb-4 overflow-hidden"><div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-semibold text-ink">Financial summary</h2><p className="mt-1 text-xs text-slate-400">Accrual and Actual amounts remain in their own columns.</p></div>{loading ? <div className="py-16 text-center text-sm text-slate-400">Loading report…</div> : <div className="overflow-x-auto"><table className="w-full min-w-[620px] text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-3 text-left">Description</th><th className="px-5 py-3 text-right">Accrual ({currency})</th><th className="px-5 py-3 text-right">Actual ({currency})</th></tr></thead><tbody>{lines.map(([field, label]) => <tr key={field} className={`${['grossProfit', 'operatingProfit', 'netProfit'].includes(field) ? 'border-t border-slate-200 font-semibold' : 'border-t border-slate-100'} ${field === 'netProfit' ? 'bg-blue-50/70 text-ink' : 'text-slate-700'}`}><td className="px-5 py-3">{label}</td><td className={`px-5 py-3 text-right tabular-nums ${Number(report?.accrual?.calculated?.[field] || report?.accrual?.totals?.[field]) < 0 ? 'text-rose-600' : ''}`}>{cash(report?.accrual?.calculated?.[field] || report?.accrual?.totals?.[field])}</td><td className={`px-5 py-3 text-right tabular-nums ${Number(report?.actual?.calculated?.[field] || report?.actual?.totals?.[field]) < 0 ? 'text-rose-600' : ''}`}>{cash(report?.actual?.calculated?.[field] || report?.actual?.totals?.[field])}</td></tr>)}</tbody></table></div>}</Panel>
-
-    <Panel className="overflow-hidden"><div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-4"><div><h2 className="text-sm font-semibold text-ink">Detailed transactions</h2><p className="mt-1 text-xs text-slate-400">Underlying ACC and ACT entries for the selected filters.</p></div><span className="text-xs text-slate-400">{detailsLoading ? 'Loading…' : `${details.length} entries`}</span></div>
-      {detailsLoading ? <div className="py-12 text-center text-sm text-slate-400">Loading details…</div> : details.length === 0 ? <div className="py-12 text-center text-sm text-slate-400">No transaction details match these filters.</div> : <div className="max-h-[65vh] overflow-auto"><table className="w-full min-w-[1250px] text-sm"><thead className="sticky top-0 z-10 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3 text-left">Type</th><th className="px-3 py-3 text-left">Company</th><th className="px-3 py-3 text-left">Sub-company</th><th className="px-3 py-3 text-left">Financial year</th><th className="px-3 py-3 text-left">Month</th><th className="px-3 py-3 text-left">Category</th><th className="px-3 py-3 text-left">Account code</th><th className="px-3 py-3 text-left">Account description</th><th className="px-3 py-3 text-left">Remarks</th><th className="px-3 py-3 text-right">Amount ({currency})</th></tr></thead><tbody className="divide-y divide-slate-100">{details.map((row) => <tr key={`${row.entryType}-${row._id}`} className="hover:bg-slate-50/70"><td className="whitespace-nowrap px-3 py-2.5"><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${row.entryType === 'ACC' ? 'bg-blue-50 text-blue-700' : 'bg-violet-50 text-violet-700'}`}>{row.entryType}</span></td><td className="px-3 py-2.5 text-slate-600">{row.company?.name || '—'}</td><td className="px-3 py-2.5 text-slate-600">{row.sbClass?.name || 'Company-wide'}</td><td className="whitespace-nowrap px-3 py-2.5 text-slate-600">{row.financialYear}</td><td className="px-3 py-2.5 text-slate-600">{months[Number(row.month) - 1] || row.month}</td><td className="px-3 py-2.5 text-slate-600">{row.accountCategory ? `${row.accountCategory.code} · ${row.accountCategory.name}` : '—'}</td><td className="px-3 py-2.5 text-slate-600">{row.accountCode || row.account?.code || '—'}</td><td className="max-w-[280px] truncate px-3 py-2.5 text-slate-600" title={row.accountDescription || row.account?.description}>{row.accountDescription || row.account?.description || '—'}</td><td className="max-w-[220px] truncate px-3 py-2.5 text-slate-500" title={row.remarks}>{row.remarks || '—'}</td><td className={`whitespace-nowrap px-3 py-2.5 text-right tabular-nums ${Number(row.amount) < 0 ? 'text-rose-600' : 'text-slate-700'}`}>{cash(row.amount)}</td></tr>)}</tbody></table></div>}
+    <Panel className="overflow-hidden"><div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-semibold text-ink">Financial summary</h2><p className="mt-1 text-xs text-slate-400">Detailed P&L lines, subtotals and percentages. Accrual and Actual amounts are shown separately.</p></div>
+      {loading ? <div className="py-16 text-center text-sm text-slate-400">Loading report…</div> : !statementRows.length ? <div className="py-12 text-center text-sm text-slate-400">No P&L lines match these filters.</div> : <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="w-[55%] px-5 py-3 text-left">P&amp;L details</th><th className="px-5 py-3 text-right">Accrual ({currency})</th><th className="px-5 py-3 text-right">Actual ({currency})</th></tr></thead><tbody>{statementRows.map((row) => {
+        if (row.kind === 'section') return <tr key={row.key} className="border-t border-slate-200 bg-slate-50"><td colSpan={3} className="px-5 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-500">{row.label}</td></tr>;
+        const isStrong = ['net-income', 'gross-profit', 'operating-profit', 'profit-after-finance'].includes(row.key);
+        const isTotal = row.kind === 'total' || isStrong;
+        return <tr key={row.key} className={`${isTotal ? 'border-t border-slate-200' : 'border-t border-slate-100'} ${isStrong ? 'bg-blue-50/70' : 'hover:bg-slate-50/60'}`}>
+          <td className={`px-5 py-2.5 ${isStrong ? 'font-semibold text-ink' : isTotal ? 'font-semibold text-slate-700' : 'text-slate-600'}`}>{row.label}</td>
+          {types.map((type) => {
+            const value = rowsByType[type].get(row.key)?.amount || '0.00';
+            return <td key={type} className={`px-5 py-2.5 text-right tabular-nums ${isTotal ? 'font-semibold' : 'text-slate-600'} ${isStrong && Number(value) < 0 ? 'text-rose-600' : isStrong ? 'text-emerald-700' : ''}`}>
+              {row.kind === 'percentage' ? `${value}%` : cash(value)}
+            </td>;
+          })}
+        </tr>;
+      })}</tbody></table></div>}
     </Panel>
   </>;
 }
