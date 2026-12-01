@@ -75,14 +75,30 @@ export default function ConsolidatePage() {
   const { currency } = useSettings();
   const [companies, setCompanies] = useState([]);
   const [selectedCompanies, setSelectedCompanies] = useState([]);
+  const [subCompanies, setSubCompanies] = useState([]);
+  const [sbClass, setSBClass] = useState('');
+  const [subCompaniesLoading, setSubCompaniesLoading] = useState(false);
   const [years, setYears] = useState([]);
   const [financialYearFrom, setFinancialYearFrom] = useState('');
   const [financialYearTo, setFinancialYearTo] = useState('');
-  const [month, setMonth] = useState('');
+  const [monthFrom, setMonthFrom] = useState('');
+  const [monthTo, setMonthTo] = useState('');
   const [lookupsLoading, setLookupsLoading] = useState(true);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState(null);
   const selectedKey = useMemo(() => selectedCompanies.join(','), [selectedCompanies]);
+  const singleCompany = selectedCompanies.length === 1 ? selectedCompanies[0] : '';
+
+  useEffect(() => {
+    if (!singleCompany) { setSubCompanies([]); setSubCompaniesLoading(false); return undefined; }
+    let active = true;
+    setSubCompaniesLoading(true);
+    api.get(`/companies/${singleCompany}/sb-classes`)
+      .then((response) => { if (active) setSubCompanies(payload(response)); })
+      .catch((error) => { if (active) toast.error(error.userMessage); })
+      .finally(() => { if (active) setSubCompaniesLoading(false); });
+    return () => { active = false; };
+  }, [singleCompany]);
 
   useEffect(() => {
     let active = true;
@@ -114,19 +130,22 @@ export default function ConsolidatePage() {
     const params = {
       ...(financialYearFrom ? { financialYearFrom } : {}),
       ...(financialYearTo ? { financialYearTo } : {}),
-      ...(month ? { month } : {})
+      ...(monthFrom ? { monthFrom } : {}),
+      ...(monthTo ? { monthTo } : {}),
+      ...(sbClass ? { sbClass } : {})
     };
     Promise.all(companyIds.map((company) => api.get('/pnl', { params: { ...params, company } })))
       .then((responses) => { if (active) setReport(combineReports(responses.map(payload))); })
       .catch((error) => { if (active) toast.error(error.userMessage); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [financialYearFrom, financialYearTo, lookupsLoading, month, selectedKey]);
+  }, [financialYearFrom, financialYearTo, lookupsLoading, monthFrom, monthTo, sbClass, selectedKey]);
 
   const allSelected = companies.length > 0 && selectedCompanies.length === companies.length;
-  const toggleCompany = (id) => setSelectedCompanies((current) => current.includes(id)
-    ? current.filter((companyId) => companyId !== id)
-    : [...current, id]);
+  const setCompanySelection = (next) => { setSelectedCompanies(next); setSBClass(''); setSubCompanies([]); };
+  const toggleCompany = (id) => setCompanySelection(selectedCompanies.includes(id)
+    ? selectedCompanies.filter((companyId) => companyId !== id)
+    : [...selectedCompanies, id]);
   const cash = (value) => formatMoney(value, currency);
   const yearRangeLabel = financialYearFrom && financialYearTo
     ? financialYearFrom === financialYearTo ? financialYearFrom : `${financialYearFrom} to ${financialYearTo}`
@@ -135,6 +154,12 @@ export default function ConsolidatePage() {
     : 'All financial years';
   const fromYearOptions = years.filter((year) => !financialYearTo || year <= financialYearTo);
   const toYearOptions = years.filter((year) => !financialYearFrom || year >= financialYearFrom);
+  const monthRangeLabel = monthFrom || monthTo
+    ? `${monthFrom ? months[Number(monthFrom) - 1] : 'January'} to ${monthTo ? months[Number(monthTo) - 1] : 'December'}`
+    : 'All months';
+  const selectedSubCompany = sbClass === 'none'
+    ? 'Company-wide (no sub-company)'
+    : subCompanies.find((subCompany) => subCompany._id === sbClass)?.name;
   const updateYearFrom = (event) => {
     const value = event.target.value;
     setFinancialYearFrom(value);
@@ -149,12 +174,14 @@ export default function ConsolidatePage() {
     if (!report || !selectedKey) return;
     try {
       const yearLabel = yearRangeLabel.replace(/[^a-zA-Z0-9_-]/g, '-');
-      const monthLabel = month ? months[Number(month) - 1].toLowerCase() : 'all-months';
+      const monthLabel = monthRangeLabel.toLowerCase().replaceAll(' ', '-');
       await downloadFile('/export/pnl', `consolidated-pnl-${yearLabel}-${monthLabel}.xlsx`, {
         companies: selectedKey,
         ...(financialYearFrom ? { financialYearFrom } : {}),
         ...(financialYearTo ? { financialYearTo } : {}),
-        ...(month ? { month } : {}),
+        ...(monthFrom ? { monthFrom } : {}),
+        ...(monthTo ? { monthTo } : {}),
+        ...(sbClass ? { sbClass } : {}),
         mode: 'both'
       });
     } catch (error) { toast.error(error.userMessage); }
@@ -162,13 +189,15 @@ export default function ConsolidatePage() {
   const exportPdf = () => {
     if (!report || loading) return;
     const yearLabel = yearRangeLabel.replace(/[^a-zA-Z0-9_-]/g, '-');
-    const monthLabel = month ? months[Number(month) - 1].toLowerCase() : 'all-months';
+    const monthLabel = monthRangeLabel.toLowerCase().replaceAll(' ', '-');
     try {
       downloadProfitAndLossPdf({
         rows: report.rows,
         companies: companies.filter((company) => selectedCompanies.includes(company._id)),
         financialYear: yearRangeLabel,
-        month: month ? months[Number(month) - 1] : 'All months',
+        month: monthRangeLabel,
+        subCompany: selectedSubCompany,
+        consolidated: selectedCompanies.length !== 1,
         currency,
         filename: `profit-and-loss-${yearLabel}-${monthLabel}.pdf`
       });
@@ -178,13 +207,13 @@ export default function ConsolidatePage() {
   return <>
     <PageTitle
       title="Consolidate"
-      description="View combined ACC and ACT amounts for selected companies, filtered by financial year range and month."
+      description="View combined ACC and ACT amounts by company, sub-company, financial year, and month range."
       action={<div className="no-print flex gap-2"><Button variant="outline" onClick={() => window.print()} disabled={!report || loading}><Printer size={15}/> Print</Button><Button variant="outline" onClick={exportPdf} disabled={!report || loading}><Download size={15}/> Download PDF</Button><Button variant="outline" onClick={exportReport} disabled={!report || loading}><Download size={15}/> Excel export</Button></div>}
     />
 
     <Panel className="no-print mb-4 p-4">
-      <div className="grid gap-4 sm:grid-cols-[minmax(300px,1fr)_2fr] sm:items-start">
-        <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-4">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <Select
             label="From year"
             value={financialYearFrom}
@@ -202,14 +231,34 @@ export default function ConsolidatePage() {
             options={toYearOptions.map((year) => ({ value: year, label: year }))}
           />
           <Select
-            label="Month"
-            value={month}
-            onChange={(event) => setMonth(event.target.value)}
-            placeholder="All months"
+            label="Sub-company"
+            value={sbClass}
+            onChange={(event) => setSBClass(event.target.value)}
+            placeholder={selectedCompanies.length !== 1 ? 'Select one company first' : subCompaniesLoading ? 'Loading sub-companies…' : 'All sub-companies'}
+            disabled={lookupsLoading || subCompaniesLoading || selectedCompanies.length !== 1}
+            options={[
+              { value: 'none', label: 'Company-wide (no sub-company)' },
+              ...subCompanies.map((subCompany) => ({ value: subCompany._id, label: subCompany.name }))
+            ]}
+          />
+          <Select
+            label="From month"
+            value={monthFrom}
+            onChange={(event) => setMonthFrom(event.target.value)}
+            placeholder="January"
+            disabled={lookupsLoading}
+            options={months.map((name, index) => ({ value: String(index + 1), label: name }))}
+          />
+          <Select
+            label="To month"
+            value={monthTo}
+            onChange={(event) => setMonthTo(event.target.value)}
+            placeholder="December"
             disabled={lookupsLoading}
             options={months.map((name, index) => ({ value: String(index + 1), label: name }))}
           />
         </div>
+        <p className="-mt-2 text-xs text-slate-400">Choose one company to filter its sub-companies. With multiple companies selected, all their sub-companies are included.</p>
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -217,8 +266,8 @@ export default function ConsolidatePage() {
               <p className="mt-1 text-xs text-slate-400">{selectedCompanies.length} of {companies.length} selected</p>
             </div>
             <div className="flex gap-2">
-              <Button type="button" variant="outline" className="px-2.5 py-1.5 text-xs" onClick={() => setSelectedCompanies(companies.map((company) => company._id))} disabled={lookupsLoading || allSelected}>Select all</Button>
-              <Button type="button" variant="outline" className="px-2.5 py-1.5 text-xs" onClick={() => setSelectedCompanies([])} disabled={lookupsLoading || selectedCompanies.length === 0}>Clear</Button>
+              <Button type="button" variant="outline" className="px-2.5 py-1.5 text-xs" onClick={() => setCompanySelection(companies.map((company) => company._id))} disabled={lookupsLoading || allSelected}>Select all</Button>
+              <Button type="button" variant="outline" className="px-2.5 py-1.5 text-xs" onClick={() => setCompanySelection([])} disabled={lookupsLoading || selectedCompanies.length === 0}>Clear</Button>
             </div>
           </div>
           {companies.length > 0 ? <div className="mt-3 grid max-h-56 gap-2 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3">
@@ -234,7 +283,7 @@ export default function ConsolidatePage() {
     <Panel className="overflow-hidden print-card">
       <div className="border-b border-slate-100 px-5 py-4">
         <h2 className="text-sm font-semibold text-ink">Consolidated P&amp;L statement</h2>
-        <p className="mt-1 text-xs text-slate-400">{allSelected ? 'All companies' : `${selectedCompanies.length} selected companies`} · {yearRangeLabel} · {month ? months[Number(month) - 1] : 'All months'} · Accrual and Actual amounts are shown separately.</p>
+        <p className="mt-1 text-xs text-slate-400">{allSelected ? 'All companies' : `${selectedCompanies.length} selected companies`} · {selectedCompanies.length === 1 ? selectedSubCompany || 'All sub-companies' : 'All sub-companies'} · {yearRangeLabel} · {monthRangeLabel} · Accrual and Actual amounts are shown separately.</p>
       </div>
       {!companies.length && !lookupsLoading
         ? <EmptyState title="No companies available" description="Add companies first to calculate consolidated totals."/>
