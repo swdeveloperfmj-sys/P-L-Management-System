@@ -5,6 +5,7 @@ import ActualEntry from '../models/ActualEntry.js';
 import Company from '../models/Company.js';
 import SBClass from '../models/SBClass.js';
 import Account from '../models/Account.js';
+import AccountCategory from '../models/AccountCategory.js';
 import mongoose from 'mongoose';
 import { asyncRoute, fail, ok } from '../utils/api.js';
 import { buildPnlRows } from '../utils/pnl-template.js';
@@ -89,7 +90,26 @@ router.get('/pnl', asyncRoute(async (req, res) => {
   const summaries = [acc, act].filter(Boolean);
   const rowsByKey = new Map();
   for (const summary of summaries) for (const row of summary.rows) if (!rowsByKey.has(row.key)) rowsByKey.set(row.key, row);
-  const pnlRows = [...rowsByKey.values()];
+  const requestedItemIds = req.query.accountCategories ? [...new Set(String(req.query.accountCategories).split(',').map((id) => id.trim()).filter(Boolean))] : [];
+  if (requestedItemIds.length > 100 || requestedItemIds.some((id) => !mongoose.isValidObjectId(id))) throw fail(400, 'Select up to 100 valid P&L items.');
+  const selectedItems = requestedItemIds.length
+    ? await AccountCategory.find({ _id: { $in: requestedItemIds } }).select('name').lean()
+    : [];
+  if (selectedItems.length !== requestedItemIds.length) throw fail(400, 'One or more selected P&L items are unavailable.');
+  let pnlRows = [...rowsByKey.values()];
+  if (requestedItemIds.length) {
+    const selectedIds = new Set(requestedItemIds);
+    const filteredRows = [];
+    let pendingSection = null;
+    let sectionAdded = false;
+    for (const row of pnlRows) {
+      if (row.kind === 'section') { pendingSection = row; sectionAdded = false; continue; }
+      if (!row.categoryIds?.some((id) => selectedIds.has(String(id)))) continue;
+      if (pendingSection && !sectionAdded) { filteredRows.push(pendingSection); sectionAdded = true; }
+      filteredRows.push(row);
+    }
+    pnlRows = filteredRows;
+  }
   const headers = ['Description', ...(mode === 'actual' ? ['ACT'] : mode === 'accrual' ? ['ACC'] : ['ACC', 'ACT'])];
   const valueFor = (summary, key) => summary?.rows.find((row) => row.key === key)?.amount ?? '';
   const rows = pnlRows.map((row) => {
@@ -103,10 +123,11 @@ router.get('/pnl', asyncRoute(async (req, res) => {
   });
   const workbook = XLSX.utils.book_new();
   const hasPeriodFilter = Boolean(req.query.financialYear || req.query.financialYearFrom || req.query.financialYearTo || req.query.month);
-  const scopeRows = selectedCompanyNames || selectedSBClassName || hasPeriodFilter ? [
+  const scopeRows = selectedCompanyNames || selectedSBClassName || hasPeriodFilter || selectedItems.length ? [
     ['Profit and Loss Report'],
     ...(selectedCompanyNames ? [[`Companies: ${selectedCompanyNames.join(', ')}`]] : []),
     ...(selectedSBClassName ? [[`Sub-company: ${selectedSBClassName}`]] : []),
+    ...(selectedItems.length ? [[`P&L items: ${selectedItems.map((item) => item.name).join(', ')}`]] : []),
     [`Financial year: ${financialYearLabel(req.query)}`],
     [`Month: ${req.query.month ? monthNames[Number(req.query.month) - 1] || req.query.month : 'All months'}`],
     []
