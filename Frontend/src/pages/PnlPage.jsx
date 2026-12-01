@@ -26,8 +26,10 @@ function valuesFrom(data, categories) {
 export default function PnlPage() {
   const { currency } = useSettings();
   const currencyFormat = (value) => formatMoney(value, currency);
-  const [filters, setFilters] = useState({ company: '', financialYear: String(new Date().getFullYear()), month: String(new Date().getMonth() + 1) });
+  const [filters, setFilters] = useState({ company: '', sbClass: '', financialYear: String(new Date().getFullYear()), month: String(new Date().getMonth() + 1) });
   const [companies, setCompanies] = useState([]);
+  const [subCompanies, setSubCompanies] = useState([]);
+  const [subCompaniesLoading, setSubCompaniesLoading] = useState(false);
   const [categories, setCategories] = useState([]);
   const [lookupsLoading, setLookupsLoading] = useState(true);
   const [lockedFilters, setLockedFilters] = useState(null);
@@ -52,6 +54,29 @@ export default function PnlPage() {
   }, []);
 
   useEffect(() => {
+    if (!filters.company) {
+      setSubCompanies([]);
+      setSubCompaniesLoading(false);
+      setFilters((current) => current.sbClass ? { ...current, sbClass: '' } : current);
+      return undefined;
+    }
+    let active = true;
+    setSubCompaniesLoading(true);
+    api.get(`/companies/${filters.company}/sb-classes`)
+      .then((response) => {
+        if (!active) return;
+        const available = payload(response).filter((subCompany) => subCompany.isActive !== false);
+        setSubCompanies(available);
+        setFilters((current) => current.company === filters.company
+          ? { ...current, sbClass: available.length ? '' : 'none' }
+          : current);
+      })
+      .catch((error) => { if (active) toast.error(error.userMessage); })
+      .finally(() => { if (active) setSubCompaniesLoading(false); });
+    return () => { active = false; };
+  }, [filters.company]);
+
+  useEffect(() => {
     if (!lockedFilters) return undefined;
     let active = true;
     setLoading(true);
@@ -69,9 +94,17 @@ export default function PnlPage() {
     return () => { active = false; };
   }, [lockedFilters, entryCategories, refreshKey]);
 
-  const updateFilter = (field) => (event) => setFilters((current) => ({ ...current, [field]: event.target.value }));
+  const updateFilter = (field) => (event) => {
+    const value = event.target.value;
+    if (field === 'company') {
+      setSubCompanies([]);
+      setSubCompaniesLoading(Boolean(value));
+    }
+    setFilters((current) => ({ ...current, [field]: value, ...(field === 'company' ? { sbClass: '' } : {}) }));
+  };
   const lockDetails = () => {
     if (!filters.company) return toast.error('Choose a company first.');
+    if (!filters.sbClass) return toast.error('Choose a sub-company or Company-wide first.');
     if (!financialYearPattern.test(filters.financialYear.trim())) return toast.error('Enter a financial year such as 2026 or 2026-27.');
     if (!filters.month) return toast.error('Choose a month first.');
     setData(null);
@@ -135,6 +168,7 @@ export default function PnlPage() {
     if (!seenRows.has(row.key)) { displayRows.push(row); seenRows.add(row.key); }
   }
   const selectedCompany = companies.find((company) => company._id === lockedFilters?.company);
+  const selectedSubCompany = subCompanies.find((subCompany) => subCompany._id === lockedFilters?.sbClass);
   const rowsByType = Object.fromEntries(['accrual', 'actual'].map((type) => [
     type,
     new Map((data?.[type]?.pnlRows || []).map((row) => [row.key, row]))
@@ -153,6 +187,7 @@ export default function PnlPage() {
       downloadProfitAndLossPdf({
         rows: pdfRows,
         companies: [selectedCompany],
+        subCompany: selectedSubCompany?.name || 'Company-wide (no sub-company)',
         consolidated: false,
         financialYear: lockedFilters.financialYear,
         month: monthLabel,
@@ -163,15 +198,16 @@ export default function PnlPage() {
   };
 
   return <>
-    <PageTitle title="P&L Statement" description="Select a company, financial year and month, then enter ACC and ACT amounts here." action={<div className="no-print flex gap-2"><Button variant="outline" onClick={() => window.print()} disabled={!locked}><Printer size={15}/> Print</Button><Button variant="outline" onClick={exportPdf} disabled={!locked || loading || !data}><Download size={15}/> Download PDF</Button><Button variant="outline" onClick={exportStatement} disabled={!locked}><Download size={15}/> Excel export</Button></div>}/>
+    <PageTitle title="P&L Statement" description="Select a company and sub-company, choose a period, then enter ACC and ACT amounts." action={<div className="no-print flex gap-2"><Button variant="outline" onClick={() => window.print()} disabled={!locked}><Printer size={15}/> Print</Button><Button variant="outline" onClick={exportPdf} disabled={!locked || loading || !data}><Download size={15}/> Download PDF</Button><Button variant="outline" onClick={exportStatement} disabled={!locked}><Download size={15}/> Excel export</Button></div>}/>
     <Panel className="no-print mb-4 p-4">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr] lg:items-end">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1.3fr_1fr_1fr] lg:items-end">
         <Select label="Company" value={filters.company} onChange={updateFilter('company')} placeholder="Select company" disabled={locked || lookupsLoading} options={companies.map((company) => ({ value: company._id, label: company.name }))}/>
+        <Select label="Sub-company" value={filters.sbClass} onChange={updateFilter('sbClass')} placeholder="Choose sub-company" disabled={locked || !filters.company || subCompaniesLoading} options={[{ value: 'none', label: 'Company-wide (no sub-company)' }, ...subCompanies.map((subCompany) => ({ value: subCompany._id, label: subCompany.name }))]}/>
         <Input label="Financial year" value={filters.financialYear} onChange={updateFilter('financialYear')} placeholder="2026 or 2026-27" disabled={locked}/>
         <Select label="Month" value={filters.month} onChange={updateFilter('month')} placeholder="Select month" disabled={locked} options={monthOptions.map((month, index) => ({ value: String(index + 1), label: month }))}/>
       </div>
       <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm text-slate-500">{locked ? <>Period locked for <strong>{selectedCompany?.name}</strong> · {monthOptions[Number(lockedFilters.month) - 1]} {lockedFilters.financialYear}. ACC and ACT fields are below.</> : 'Choose a company, financial year and month, then open the ACC and ACT fields below.'}</p>
+        <p className="text-sm text-slate-500">{locked ? <>Period locked for <strong>{selectedCompany?.name}</strong> · <strong>{selectedSubCompany?.name || 'Company-wide'}</strong> · {monthOptions[Number(lockedFilters.month) - 1]} {lockedFilters.financialYear}. ACC and ACT fields are below.</> : 'Choose a company and sub-company, financial year and month, then open the ACC and ACT fields below.'}</p>
         {locked
           ? <Button type="button" variant="outline" className="min-h-11 min-w-44 shrink-0" onClick={unlockDetails}><Unlock size={16}/><span>Change period</span></Button>
           : <Button type="button" className="min-h-11 min-w-52 shrink-0 bg-blue-700 px-5 text-base font-semibold shadow-md hover:bg-blue-800" onClick={lockDetails}><Lock size={17}/><span>Lock details &amp; continue</span></Button>}
@@ -201,7 +237,7 @@ export default function PnlPage() {
       <Panel className="print-card overflow-hidden">
         <div className="border-b border-slate-100 px-5 py-4"><div className="text-center">
           <div className="text-xs font-semibold uppercase tracking-[.17em] text-blue-600">Profit and Loss</div>
-          <h2 className="mt-1 text-lg font-semibold text-ink">{selectedCompany?.name || 'Company'} · {lockedFilters.financialYear}</h2>
+          <h2 className="mt-1 text-lg font-semibold text-ink">{selectedCompany?.name || 'Company'} · {selectedSubCompany?.name || 'Company-wide'} · {lockedFilters.financialYear}</h2>
           <p className="mt-1 text-xs text-slate-400">{monthOptions[Number(lockedFilters.month) - 1]} · {currency}</p>
         </div></div>
         {loading && !data ? <div className="px-5 py-16 text-center text-sm text-slate-400">Loading statement…</div> : !data ? <EmptyState title="No statement data" description="The statement could not be loaded for this company and month."/> : <div className="overflow-x-auto">

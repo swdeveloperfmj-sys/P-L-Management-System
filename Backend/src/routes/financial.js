@@ -8,6 +8,7 @@ import FinancialPeriod from '../models/FinancialPeriod.js';
 import mongoose from 'mongoose';
 import { asyncRoute, fail, ok } from '../utils/api.js';
 import { buildPnlRows } from '../utils/pnl-template.js';
+import { financialYearMatch } from '../utils/financial-year.js';
 
 const router = express.Router();
 const dashboardRouter = express.Router();
@@ -54,10 +55,13 @@ function negate(value) { return value.startsWith('-') ? value.slice(1) : `-${val
 async function matchFrom(query) {
   const match = {};
   for (const field of ['company', 'sbClass']) if (query[field]) {
-    if (!mongoose.isValidObjectId(query[field])) throw fail(400, `Invalid ${field} filter.`);
-    match[field] = new mongoose.Types.ObjectId(query[field]);
+    if (field === 'sbClass' && query[field] === 'none') match.sbClass = null;
+    else {
+      if (!mongoose.isValidObjectId(query[field])) throw fail(400, `Invalid ${field} filter.`);
+      match[field] = new mongoose.Types.ObjectId(query[field]);
+    }
   }
-  if (query.financialYear) match.financialYear = query.financialYear;
+  Object.assign(match, financialYearMatch(query) || {});
   if (query.month) match.month = Number(query.month);
   if (!match.company) {
     const consolidationIds = await Company.find({ name: { $regex: /^\s*(?:COSOLIDATE|CONSOLIDATE)\s*$/i } }).distinct('_id');
@@ -79,12 +83,18 @@ router.get('/pnl', pnlHandler);
 
 const pnlEntryHandler = asyncRoute(async (req, res) => {
   const { company, financialYear, month } = req.body;
+  const requestedSBClass = req.body.sbClass && req.body.sbClass !== 'none' ? String(req.body.sbClass) : null;
   if (!mongoose.isValidObjectId(company)) throw fail(400, 'Choose a valid company.');
+  if (requestedSBClass && !mongoose.isValidObjectId(requestedSBClass)) throw fail(400, 'Choose a valid sub-company.');
   if (!/^(?:\d{4}|\d{4}[-/]\d{2,4})$/.test(String(financialYear || ''))) throw fail(400, 'Financial year format must be YYYY or YYYY-YY.');
   if (!Number.isInteger(Number(month)) || Number(month) < 1 || Number(month) > 12) throw fail(400, 'Month must be between 1 and 12.');
   const companyRecord = await Company.findById(company).select('isActive');
   if (!companyRecord) throw fail(400, 'Selected company does not exist.');
   if (!companyRecord.isActive) throw fail(400, 'Activate the selected company before entering records.');
+  const sbClassRecord = requestedSBClass
+    ? await SBClass.findOne({ _id: requestedSBClass, company: companyRecord._id, isActive: true }).select('_id')
+    : null;
+  if (requestedSBClass && !sbClassRecord) throw fail(400, 'Selected sub-company must be active and belong to the selected company.');
   if (await FinancialPeriod.exists({ financialYear, month: Number(month), isClosed: true })) throw fail(409, 'This financial period is closed. Reopen it before changing entries.');
 
   const batches = ['accrual', 'actual'].map((type) => {
@@ -115,7 +125,7 @@ const pnlEntryHandler = asyncRoute(async (req, res) => {
     const value = cents < 0n ? -cents : cents;
     return `${sign}${value / 100n}.${String(value % 100n).padStart(2, '0')}`;
   };
-  const period = { company: companyRecord._id, financialYear, month: Number(month) };
+  const period = { company: companyRecord._id, sbClass: sbClassRecord?._id || null, financialYear, month: Number(month) };
   for (const { Model, rows } of batches) {
     if (!rows.length) continue;
     const ids = rows.map((row) => row.categoryId);
@@ -148,7 +158,7 @@ const pnlEntryHandler = asyncRoute(async (req, res) => {
     }
     if (operations.length) await Model.bulkWrite(operations, { ordered: true });
   }
-  return ok(res, { saved: true, company: companyRecord._id, financialYear, month: Number(month) });
+  return ok(res, { saved: true, company: companyRecord._id, sbClass: sbClassRecord?._id || null, financialYear, month: Number(month) });
 });
 router.post('/entries', pnlEntryHandler);
 
