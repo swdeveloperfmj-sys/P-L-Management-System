@@ -23,6 +23,29 @@ export function financialYearMatch(query) {
   return { financialYear: range };
 }
 
+export function financialMonthMatch(query) {
+  const exact = query.month ? String(query.month) : '';
+  const from = query.monthFrom ? String(query.monthFrom) : '';
+  const to = query.monthTo ? String(query.monthTo) : '';
+  if (exact && (from || to)) throw fail(400, 'Choose either one month or a from/to month range.');
+
+  const parsed = [exact, from, to].filter(Boolean).map((month) => {
+    const value = Number(month);
+    if (!Number.isInteger(value) || value < 1 || value > 12) throw fail(400, 'Month must be between 1 and 12.');
+    return value;
+  });
+  if (!parsed.length) return null;
+  if (exact) return { month: parsed[0] };
+
+  const [fromMonth, toMonth] = [from ? Number(from) : null, to ? Number(to) : null];
+  if (fromMonth && toMonth) {
+    if (fromMonth <= toMonth) return { month: { $gte: fromMonth, $lte: toMonth } };
+    return { $or: [{ month: { $gte: fromMonth } }, { month: { $lte: toMonth } }] };
+  }
+  if (fromMonth) return { month: { $gte: fromMonth } };
+  return { month: { $lte: toMonth } };
+}
+
 export function financialYearLabel(query) {
   const exact = query.financialYear ? String(query.financialYear) : '';
   if (exact) return exact;

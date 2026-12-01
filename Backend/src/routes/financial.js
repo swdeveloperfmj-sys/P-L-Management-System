@@ -8,7 +8,7 @@ import FinancialPeriod from '../models/FinancialPeriod.js';
 import mongoose from 'mongoose';
 import { asyncRoute, fail, ok } from '../utils/api.js';
 import { buildPnlRows } from '../utils/pnl-template.js';
-import { financialYearMatch } from '../utils/financial-year.js';
+import { financialMonthMatch, financialYearMatch } from '../utils/financial-year.js';
 
 const router = express.Router();
 const dashboardRouter = express.Router();
@@ -61,8 +61,7 @@ async function matchFrom(query) {
       match[field] = new mongoose.Types.ObjectId(query[field]);
     }
   }
-  Object.assign(match, financialYearMatch(query) || {});
-  if (query.month) match.month = Number(query.month);
+  Object.assign(match, financialYearMatch(query) || {}, financialMonthMatch(query) || {});
   if (!match.company) {
     const consolidationIds = await Company.find({ name: { $regex: /^\s*(?:COSOLIDATE|CONSOLIDATE)\s*$/i } }).distinct('_id');
     if (consolidationIds.length) match.company = { $nin: consolidationIds };

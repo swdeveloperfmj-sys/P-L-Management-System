@@ -36,7 +36,7 @@ function PnlItemPicker({ items, value, onChange }) {
 export default function ReportsPage() {
   const { currency } = useSettings();
   const cash = (value) => formatMoney(value, currency);
-  const [filters, setFilters] = useState({ company: '', sbClass: '', financialYearFrom: '', financialYearTo: '', month: '' });
+  const [filters, setFilters] = useState({ company: '', sbClass: '', financialYearFrom: '', financialYearTo: '', monthFrom: '', monthTo: '' });
   const [companies, setCompanies] = useState([]);
   const [subCompanies, setSubCompanies] = useState([]);
   const [pnlItems, setPnlItems] = useState([]);
@@ -119,12 +119,13 @@ export default function ReportsPage() {
 
   return <>
     <PageTitle title="Reports" description="Review and export the detailed P&L statement by company, sub-company, P&L item and period." action={<Button variant="outline" onClick={exportReport}><Download size={15}/> Export report</Button>}/>
-    <Panel className="mb-4 p-4"><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+    <Panel className="mb-4 p-4"><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-7">
       <Select label="Company" value={filters.company} onChange={update('company')} placeholder="All companies" options={companies.map((company) => ({ value: company._id, label: company.name }))}/>
       <Select label="Sub-company" value={filters.sbClass} onChange={update('sbClass')} placeholder="All sub-companies" disabled={!filters.company || subCompaniesLoading} options={[{ value: 'none', label: 'Company-wide (no sub-company)' }, ...subCompanies.map((subCompany) => ({ value: subCompany._id, label: subCompany.name }))]}/>
       <Select label="From year" value={filters.financialYearFrom} onChange={update('financialYearFrom')} placeholder="Beginning" options={fromYearOptions.map((year) => ({ value: year, label: year }))}/>
       <Select label="To year" value={filters.financialYearTo} onChange={update('financialYearTo')} placeholder="Current" options={toYearOptions.map((year) => ({ value: year, label: year }))}/>
-      <Select label="Month" value={filters.month} onChange={update('month')} placeholder="All months" options={months.map((month, index) => ({ value: String(index + 1), label: month }))}/>
+      <Select label="From month" value={filters.monthFrom} onChange={update('monthFrom')} placeholder="First month" options={months.map((month, index) => ({ value: String(index + 1), label: month }))}/>
+      <Select label="To month" value={filters.monthTo} onChange={update('monthTo')} placeholder="Last month" options={months.map((month, index) => ({ value: String(index + 1), label: month }))}/>
       <PnlItemPicker items={pnlItems} value={selectedPnlItems} onChange={setSelectedPnlItems}/>
     </div></Panel>
 
