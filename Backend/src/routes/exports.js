@@ -8,6 +8,7 @@ import Account from '../models/Account.js';
 import mongoose from 'mongoose';
 import { asyncRoute, fail, ok } from '../utils/api.js';
 import { buildPnlRows } from '../utils/pnl-template.js';
+import { financialYearLabel, financialYearMatch } from '../utils/financial-year.js';
 
 const router = express.Router();
 const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -50,8 +51,18 @@ router.get('/pnl', asyncRoute(async (req, res) => {
     const consolidationIds = await Company.find({ name: { $regex: /^\s*(?:COSOLIDATE|CONSOLIDATE)\s*$/i } }).distinct('_id');
     if (consolidationIds.length) match.company = { $nin: consolidationIds };
   }
-  if (req.query.financialYear) match.financialYear = req.query.financialYear;
+  Object.assign(match, financialYearMatch(req.query) || {});
   if (req.query.month) match.month = Number(req.query.month);
+  if (!selectedCompanyNames && match.company && !Array.isArray(match.company)) {
+    const selectedCompany = await Company.findById(match.company).select('name').lean();
+    selectedCompanyNames = selectedCompany ? [selectedCompany.name] : [];
+  }
+  let selectedSBClassName = null;
+  if (req.query.sbClass === 'none') selectedSBClassName = 'Company-wide (no sub-company)';
+  else if (match.sbClass) {
+    const selectedSBClass = await SBClass.findById(match.sbClass).select('name').lean();
+    selectedSBClassName = selectedSBClass?.name || null;
+  }
   const mode = req.query.mode || 'both';
   if (!['accrual', 'actual', 'both'].includes(mode)) throw fail(400, 'Mode must be accrual, actual or both.');
   const [accrual, actual] = await Promise.all([
@@ -91,10 +102,12 @@ router.get('/pnl', asyncRoute(async (req, res) => {
     return [row.label, ...values];
   });
   const workbook = XLSX.utils.book_new();
-  const scopeRows = selectedCompanyNames ? [
-    ['Consolidated Profit and Loss'],
-    [`Companies: ${selectedCompanyNames.join(', ')}`],
-    [`Financial year: ${req.query.financialYear || 'All years'}`],
+  const hasPeriodFilter = Boolean(req.query.financialYear || req.query.financialYearFrom || req.query.financialYearTo || req.query.month);
+  const scopeRows = selectedCompanyNames || selectedSBClassName || hasPeriodFilter ? [
+    ['Profit and Loss Report'],
+    ...(selectedCompanyNames ? [[`Companies: ${selectedCompanyNames.join(', ')}`]] : []),
+    ...(selectedSBClassName ? [[`Sub-company: ${selectedSBClassName}`]] : []),
+    [`Financial year: ${financialYearLabel(req.query)}`],
     [`Month: ${req.query.month ? monthNames[Number(req.query.month) - 1] || req.query.month : 'All months'}`],
     []
   ] : [];
