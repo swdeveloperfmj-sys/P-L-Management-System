@@ -4,12 +4,17 @@ import { toast } from 'sonner';
 import { api, downloadFile, payload } from '../lib/api.js';
 import PageTitle from '../components/PageTitle.jsx';
 import { Button, Panel, Select } from '../components/Ui.jsx';
+import ReportingPeriodPicker from '../components/ReportingPeriodPicker.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { formatMoney } from '../lib/format.js';
 
-const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const types = ['accrual', 'actual'];
 const genericBucketCodes = new Set(['REV', 'COS', 'OPEX', 'OINC', 'OEXP']);
+
+function comparePeriods(left, right) {
+  const yearOrder = left.financialYear.localeCompare(right.financialYear, undefined, { numeric: true });
+  return yearOrder || Number(left.month) - Number(right.month);
+}
 
 function PnlItemPicker({ items, value, onChange }) {
   const [search, setSearch] = useState('');
@@ -36,21 +41,21 @@ function PnlItemPicker({ items, value, onChange }) {
 export default function ReportsPage() {
   const { currency } = useSettings();
   const cash = (value) => formatMoney(value, currency);
-  const [filters, setFilters] = useState({ company: '', sbClass: '', financialYearFrom: '', financialYearTo: '', monthFrom: '', monthTo: '' });
+  const [filters, setFilters] = useState({ company: '', sbClass: '' });
+  const [periodFrom, setPeriodFrom] = useState({ financialYear: '', month: '' });
+  const [periodTo, setPeriodTo] = useState({ financialYear: '', month: '' });
   const [companies, setCompanies] = useState([]);
   const [subCompanies, setSubCompanies] = useState([]);
   const [pnlItems, setPnlItems] = useState([]);
   const [selectedPnlItems, setSelectedPnlItems] = useState([]);
-  const [years, setYears] = useState([]);
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [subCompaniesLoading, setSubCompaniesLoading] = useState(false);
 
   useEffect(() => {
-    Promise.all([api.get('/companies?limit=100'), api.get('/financial-periods?limit=100'), api.get('/account-categories?limit=100')])
-      .then(([companyResponse, periodResponse, categoriesResponse]) => {
+    Promise.all([api.get('/companies?limit=100'), api.get('/account-categories?limit=100')])
+      .then(([companyResponse, categoriesResponse]) => {
         setCompanies(payload(companyResponse));
-        setYears([...new Set(payload(periodResponse).map((period) => period.financialYear))].sort());
         setPnlItems(payload(categoriesResponse).filter((item) => !genericBucketCodes.has(String(item.code || '').toUpperCase())));
       })
       .catch((error) => toast.error(error.userMessage));
@@ -67,7 +72,11 @@ export default function ReportsPage() {
     return () => { active = false; };
   }, [filters.company]);
 
-  const query = useMemo(() => Object.fromEntries(Object.entries(filters).filter(([, value]) => value)), [filters]);
+  const query = useMemo(() => ({
+    ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value)),
+    ...(periodFrom.financialYear && periodFrom.month ? { periodFromYear: periodFrom.financialYear, periodFromMonth: periodFrom.month } : {}),
+    ...(periodTo.financialYear && periodTo.month ? { periodToYear: periodTo.financialYear, periodToMonth: periodTo.month } : {})
+  }), [filters, periodFrom, periodTo]);
   useEffect(() => {
     let active = true;
     setReport(null);
@@ -79,17 +88,19 @@ export default function ReportsPage() {
     return () => { active = false; };
   }, [query]);
 
-  const fromYearOptions = years.filter((year) => !filters.financialYearTo || year <= filters.financialYearTo);
-  const toYearOptions = years.filter((year) => !filters.financialYearFrom || year >= filters.financialYearFrom);
   const update = (field) => (event) => {
     const value = event.target.value;
     if (field === 'company') { setSubCompanies([]); setSubCompaniesLoading(Boolean(value)); }
-    setFilters((current) => {
-      const next = { ...current, [field]: value, ...(field === 'company' ? { sbClass: '' } : {}) };
-      if (field === 'financialYearFrom' && value && next.financialYearTo && next.financialYearTo < value) next.financialYearTo = value;
-      if (field === 'financialYearTo' && value && next.financialYearFrom && next.financialYearFrom > value) next.financialYearFrom = value;
-      return next;
-    });
+    setFilters((current) => ({ ...current, [field]: value, ...(field === 'company' ? { sbClass: '' } : {}) }));
+  };
+  const updatePeriod = (bound) => (value) => {
+    if (bound === 'from') {
+      setPeriodFrom(value);
+      if (value.financialYear && value.month && periodTo.financialYear && periodTo.month && comparePeriods(value, periodTo) > 0) setPeriodTo(value);
+      return;
+    }
+    setPeriodTo(value);
+    if (value.financialYear && value.month && periodFrom.financialYear && periodFrom.month && comparePeriods(value, periodFrom) < 0) setPeriodFrom(value);
   };
   const exportReport = async () => {
     try { await downloadFile('/export/pnl', 'pnl-report.xlsx', { ...query, mode: 'both', ...(selectedPnlItems.length ? { accountCategories: selectedPnlItems.join(',') } : {}) }); }
@@ -119,13 +130,11 @@ export default function ReportsPage() {
 
   return <>
     <PageTitle title="Reports" description="Review and export the detailed P&L statement by company, sub-company, P&L item and period." action={<Button variant="outline" onClick={exportReport}><Download size={15}/> Export report</Button>}/>
-    <Panel className="mb-4 p-4"><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-7">
+    <Panel className="mb-4 p-4"><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
       <Select label="Company" value={filters.company} onChange={update('company')} placeholder="All companies" options={companies.map((company) => ({ value: company._id, label: company.name }))}/>
       <Select label="Sub-company" value={filters.sbClass} onChange={update('sbClass')} placeholder="All sub-companies" disabled={!filters.company || subCompaniesLoading} options={[{ value: 'none', label: 'Company-wide (no sub-company)' }, ...subCompanies.map((subCompany) => ({ value: subCompany._id, label: subCompany.name }))]}/>
-      <Select label="From year" value={filters.financialYearFrom} onChange={update('financialYearFrom')} placeholder="Beginning" options={fromYearOptions.map((year) => ({ value: year, label: year }))}/>
-      <Select label="To year" value={filters.financialYearTo} onChange={update('financialYearTo')} placeholder="Current" options={toYearOptions.map((year) => ({ value: year, label: year }))}/>
-      <Select label="From month" value={filters.monthFrom} onChange={update('monthFrom')} placeholder="First month" options={months.map((month, index) => ({ value: String(index + 1), label: month }))}/>
-      <Select label="To month" value={filters.monthTo} onChange={update('monthTo')} placeholder="Last month" options={months.map((month, index) => ({ value: String(index + 1), label: month }))}/>
+      <ReportingPeriodPicker label="From period" financialYear={periodFrom.financialYear} month={periodFrom.month} onChange={updatePeriod('from')} placeholder="Beginning" allowClear/>
+      <ReportingPeriodPicker label="To period" financialYear={periodTo.financialYear} month={periodTo.month} onChange={updatePeriod('to')} placeholder="Current" allowClear/>
       <PnlItemPicker items={pnlItems} value={selectedPnlItems} onChange={setSelectedPnlItems}/>
     </div></Panel>
 

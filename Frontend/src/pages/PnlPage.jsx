@@ -1,53 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, ChevronDown, ChevronRight, Download, Lock, Printer, Unlock } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, Download, Lock, Printer, Unlock } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, downloadFile, payload } from '../lib/api.js';
 import { downloadProfitAndLossPdf } from '../lib/pdf.js';
 import PageTitle from '../components/PageTitle.jsx';
 import { Button, EmptyState, Panel, Select } from '../components/Ui.jsx';
+import ReportingPeriodPicker from '../components/ReportingPeriodPicker.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { formatMoney } from '../lib/format.js';
 
 const monthOptions = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const genericBucketCodes = new Set(['REV', 'COS', 'OPEX', 'OINC', 'OEXP']);
 const financialYearPattern = /^(?:\d{4}|\d{4}[-/]\d{2,4})$/;
-
-function ReportingPeriodPicker({ financialYear, month, onYearChange, onMonthChange, disabled }) {
-  const [open, setOpen] = useState(false);
-  const pickerRef = useRef(null);
-  const selectedMonth = Number(month);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const closeOnOutsideClick = (event) => {
-      if (!pickerRef.current?.contains(event.target)) setOpen(false);
-    };
-    const closeOnEscape = (event) => { if (event.key === 'Escape') setOpen(false); };
-    document.addEventListener('mousedown', closeOnOutsideClick);
-    document.addEventListener('keydown', closeOnEscape);
-    return () => {
-      document.removeEventListener('mousedown', closeOnOutsideClick);
-      document.removeEventListener('keydown', closeOnEscape);
-    };
-  }, [open]);
-
-  return <div ref={pickerRef} className="relative block text-sm">
-    <span className="mb-1.5 block font-medium text-slate-700">Reporting period</span>
-    <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((current) => !current)} disabled={disabled} className="flex min-h-[42px] w-full items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-ink transition hover:border-blue-300 disabled:cursor-not-allowed disabled:opacity-60">
-      <span className="flex min-w-0 items-center gap-2"><CalendarDays size={17} className="shrink-0 text-blue-600"/><span className="truncate">{monthOptions[selectedMonth - 1] || 'Choose month'} · {financialYear || 'Choose financial year'}</span></span>
-      <ChevronDown size={16} className="shrink-0 text-slate-400"/>
-    </button>
-    {open && <div role="dialog" aria-label="Select reporting period" className="absolute left-0 top-full z-20 mt-2 w-full min-w-[290px] rounded-xl border border-slate-200 bg-white p-4 shadow-xl sm:w-[340px]">
-      <div className="mb-3 flex items-center gap-2"><CalendarDays size={17} className="text-blue-600"/><div><div className="text-sm font-semibold text-ink">Choose reporting period</div><div className="text-xs text-slate-400">Select a financial year and month.</div></div></div>
-      <label className="mb-3 block text-xs font-medium text-slate-600">Financial year
-        <input autoFocus value={financialYear} onChange={onYearChange} placeholder="2026 or 2025-26" disabled={disabled} className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-ink placeholder:text-slate-400 focus:border-blue-400 focus:outline-none"/>
-      </label>
-      <div className="grid grid-cols-3 gap-2" aria-label="Months">
-        {monthOptions.map((name, index) => <button key={name} type="button" onClick={() => { onMonthChange(String(index + 1)); setOpen(false); }} className={`rounded-lg border px-2 py-2 text-xs font-medium transition ${selectedMonth === index + 1 ? 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>{name.slice(0, 3)}</button>)}
-      </div>
-    </div>}
-  </div>;
-}
 
 function valuesFrom(data, categories) {
   const result = {};
@@ -240,7 +204,7 @@ export default function PnlPage() {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1.3fr_1.3fr] lg:items-end">
         <Select label="Company" value={filters.company} onChange={updateFilter('company')} placeholder="Select company" disabled={locked || lookupsLoading} options={companies.map((company) => ({ value: company._id, label: company.name }))}/>
         <Select label="Sub-company" value={filters.sbClass} onChange={updateFilter('sbClass')} placeholder="Choose sub-company" disabled={locked || !filters.company || subCompaniesLoading} options={[{ value: 'none', label: 'Company-wide (no sub-company)' }, ...subCompanies.map((subCompany) => ({ value: subCompany._id, label: subCompany.name }))]}/>
-        <ReportingPeriodPicker financialYear={filters.financialYear} month={filters.month} onYearChange={updateFilter('financialYear')} onMonthChange={(value) => setFilters((current) => ({ ...current, month: value }))} disabled={locked}/>
+        <ReportingPeriodPicker financialYear={filters.financialYear} month={filters.month} onChange={(period) => setFilters((current) => ({ ...current, ...period }))} disabled={locked}/>
       </div>
       <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-slate-500">{locked ? <>Period locked for <strong>{selectedCompany?.name}</strong> · <strong>{selectedSubCompany?.name || 'Company-wide'}</strong> · {monthOptions[Number(lockedFilters.month) - 1]} {lockedFilters.financialYear}. ACC and ACT fields are below.</> : 'Choose a company and sub-company, financial year and month, then open the ACC and ACT fields below.'}</p>
