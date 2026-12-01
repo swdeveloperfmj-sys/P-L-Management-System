@@ -17,9 +17,6 @@ const configByPath = {
   '/account-categories': { endpoint: '/account-categories', title: 'Account Categories', description: 'Configure the groups used to calculate each P&L statement.', noun: 'category', fields: [
     { name: 'code', label: 'Category code', required: true }, { name: 'name', label: 'Category name', required: true }, { name: 'statementGroup', label: 'Statement group', type: 'select-static', options: categoryKinds, required: true }, { name: 'sortOrder', label: 'Display order', type: 'number', defaultValue: 0 }, { name: 'parent', label: 'Parent category', type: 'select', source: '/account-categories', optionLabel: (c) => `${c.code} · ${c.name}`, nullable: true }
   ], columns: [['code', 'Code'], ['name', 'Category'], ['statementGroup', 'Statement group'], ['sortOrder', 'Order']] },
-  '/accounts': { endpoint: '/accounts', title: 'Accounts', description: 'Maintain account codes and connect them to reporting categories.', noun: 'account', fields: [
-    { name: 'code', label: 'Account code' }, { name: 'description', label: 'Description', required: true }, { name: 'category', label: 'Account category', type: 'select', source: '/account-categories', optionLabel: (c) => `${c.code} · ${c.name}`, required: true }, { name: 'company', label: 'Company (optional)', type: 'select', source: '/companies', optionLabel: (c) => `${c.code} · ${c.name}`, nullable: true }
-  ], columns: [['code', 'Account code'], ['description', 'Description'], ['category', 'Category'], ['company', 'Company']] }
 };
 
 function display(row, field) {
