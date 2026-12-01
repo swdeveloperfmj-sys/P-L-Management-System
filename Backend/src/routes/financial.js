@@ -196,7 +196,8 @@ dashboardRouter.get('/dashboard', dashboardHandler);
 const reportsHandler = asyncRoute(async (req, res) => {
   const match = await matchFrom(req.query);
   const [accrual, actual] = await Promise.all([totals(AccrualEntry, match), totals(ActualEntry, match)]);
-  return ok(res, { accrual: { ...accrual, calculated: calculate(accrual.totals) }, actual: { ...actual, calculated: calculate(actual.totals) } });
+  const normalize = (result) => ({ ...result, calculated: calculate(result.totals), pnlRows: buildPnlRows(result.categories, result.totals) });
+  return ok(res, { accrual: normalize(accrual), actual: normalize(actual) });
 });
 reportsRouter.get('/', reportsHandler);
 reportsRouter.get('/reports', reportsHandler);
@@ -208,7 +209,7 @@ router.get('/details', asyncRoute(async (req, res) => {
     if (!mongoose.isValidObjectId(req.query.accountCategory)) throw fail(400, 'Invalid account category filter.');
     match.accountCategory = new mongoose.Types.ObjectId(req.query.accountCategory);
   }
-  const rows = await Model.find({ ...match, status: 'posted' }).populate('accountCategory company sbClass account').sort('financialYear month company sbClass accountCode accountDescription').lean();
+  const rows = await Model.find({ ...match, status: 'posted' }).populate('accountCategory').sort('accountCode accountDescription').lean();
   return ok(res, rows.map((row) => ({ ...row, amount: row.amount?.toString?.() || row.amount })));
 }));
 export default router;

@@ -66,8 +66,8 @@ router.get('/pnl', asyncRoute(async (req, res) => {
   const mode = req.query.mode || 'both';
   if (!['accrual', 'actual', 'both'].includes(mode)) throw fail(400, 'Mode must be accrual, actual or both.');
   const [accrual, actual] = await Promise.all([
-    mode === 'actual' ? [] : AccrualEntry.find({ ...match, status: 'posted' }).populate('accountCategory company sbClass account').sort('financialYear month company sbClass accountCode accountDescription').lean(),
-    mode === 'accrual' ? [] : ActualEntry.find({ ...match, status: 'posted' }).populate('accountCategory company sbClass account').sort('financialYear month company sbClass accountCode accountDescription').lean()
+    mode === 'actual' ? [] : AccrualEntry.find({ ...match, status: 'posted' }).populate('accountCategory').lean(),
+    mode === 'accrual' ? [] : ActualEntry.find({ ...match, status: 'posted' }).populate('accountCategory').lean()
   ]);
   const cents = (value) => { const [whole, frac = ''] = String(value || '0').split('.'); const sign = whole.startsWith('-') ? -1n : 1n; return BigInt(whole || 0) * 100n + sign * BigInt((frac + '00').slice(0, 2)); };
   const money = (value) => { const sign = value < 0n ? '-' : ''; const n = value < 0n ? -value : value; return `${sign}${n / 100n}.${String(n % 100n).padStart(2, '0')}`; };
@@ -126,18 +126,6 @@ router.get('/pnl', asyncRoute(async (req, res) => {
     }
   }
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Profit and Loss');
-  const detailHeaders = ['Type', 'Company code', 'Company', 'Sub-company code', 'Sub-company', 'Financial year', 'Month', 'Category code', 'Category', 'Account code', 'Account description', 'Amount', 'Remarks', 'Status'];
-  const detailRows = [...accrual.map((entry) => ['ACC', entry.company?.code || '', entry.company?.name || '', entry.sbClass?.code || '', entry.sbClass?.name || 'Company-wide', entry.financialYear, monthNames[entry.month - 1] || entry.month, entry.accountCategory?.code || '', entry.accountCategory?.name || '', entry.accountCode || entry.account?.code || '', entry.accountDescription || entry.account?.description || '', Number(entry.amount?.toString?.() || entry.amount || 0), entry.remarks || '', entry.status || 'posted']), ...actual.map((entry) => ['ACT', entry.company?.code || '', entry.company?.name || '', entry.sbClass?.code || '', entry.sbClass?.name || 'Company-wide', entry.financialYear, monthNames[entry.month - 1] || entry.month, entry.accountCategory?.code || '', entry.accountCategory?.name || '', entry.accountCode || entry.account?.code || '', entry.accountDescription || entry.account?.description || '', Number(entry.amount?.toString?.() || entry.amount || 0), entry.remarks || '', entry.status || 'posted'])];
-  const detailsSheet = XLSX.utils.aoa_to_sheet([detailHeaders, ...detailRows]);
-  detailsSheet['!cols'] = [9, 16, 28, 18, 30, 16, 14, 16, 30, 16, 36, 18, 48, 12].map((wch) => ({ wch }));
-  if (detailRows.length) {
-    detailsSheet['!autofilter'] = { ref: `A1:${XLSX.utils.encode_col(detailHeaders.length - 1)}${detailRows.length + 1}` };
-    for (let index = 0; index < detailRows.length; index++) {
-      const cell = detailsSheet[XLSX.utils.encode_cell({ r: index + 1, c: 11 })];
-      if (cell) cell.z = '#,##0.00;[Red](#,##0.00);-';
-    }
-  }
-  XLSX.utils.book_append_sheet(workbook, detailsSheet, 'Details');
   const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', 'attachment; filename="profit-and-loss.xlsx"');
