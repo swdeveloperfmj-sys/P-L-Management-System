@@ -17,30 +17,64 @@ function dateValue(date) {
 }
 
 function rangeForPreset(preset, now = new Date()) {
-  const year = now.getFullYear();
-  const month = now.getMonth() + 1;
-  const day = now.getDate();
-  const quarterStart = Math.floor((month - 1) / 3) * 3 + 1;
   const today = dateValue(now);
-  if (preset === 'this-month') return [monthStartDate(year, month), today];
-  if (preset === 'last-month') { const previous = new Date(year, month - 2, 1); return [monthStartDate(previous.getFullYear(), previous.getMonth() + 1), monthEndDate(previous.getFullYear(), previous.getMonth() + 1)]; }
-  if (preset === 'this-quarter') return [monthStartDate(year, quarterStart), monthEndDate(year, quarterStart + 2)];
-  if (preset === 'this-quarter-to-date') return [monthStartDate(year, quarterStart), today];
-  if (preset === 'last-quarter') { const start = new Date(year, quarterStart - 4, 1); return [monthStartDate(start.getFullYear(), start.getMonth() + 1), monthEndDate(start.getFullYear(), start.getMonth() + 3)]; }
-  if (preset === 'this-year') return [monthStartDate(year, 1), monthEndDate(year, 12)];
-  if (preset === 'this-year-to-date') return [monthStartDate(year, 1), today];
-  if (preset === 'last-year') return [monthStartDate(year - 1, 1), monthEndDate(year - 1, 12)];
-  if (preset === 'last-year-to-date') { const previousDay = Math.min(day, new Date(year - 1, month, 0).getDate()); const previousYearDate = new Date(year - 1, month - 1, previousDay); return [monthStartDate(year - 1, 1), dateValue(previousYearDate)]; }
+  const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const addDays = (date, count) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + count);
+  const startOfWeek = addDays(startOfDay, -((startOfDay.getDay() + 6) % 7));
+  const daysSinceWeekStart = Math.round((Date.UTC(startOfDay.getFullYear(), startOfDay.getMonth(), startOfDay.getDate()) - Date.UTC(startOfWeek.getFullYear(), startOfWeek.getMonth(), startOfWeek.getDate())) / 86400000);
+  const thisQuarterStartMonth = Math.floor(now.getMonth() / 3) * 3;
+  const thisQuarterStart = new Date(now.getFullYear(), thisQuarterStartMonth, 1);
+  const lastQuarterStart = new Date(now.getFullYear(), thisQuarterStartMonth - 3, 1);
+  const lastQuarterEnd = new Date(thisQuarterStart.getFullYear(), thisQuarterStart.getMonth(), 0);
+  const daysSinceQuarterStart = Math.round((Date.UTC(startOfDay.getFullYear(), startOfDay.getMonth(), startOfDay.getDate()) - Date.UTC(thisQuarterStart.getFullYear(), thisQuarterStart.getMonth(), thisQuarterStart.getDate())) / 86400000);
+  const lastQuarterToDate = addDays(lastQuarterStart, daysSinceQuarterStart);
+  const lastQuarterToDateEnd = lastQuarterToDate > lastQuarterEnd ? lastQuarterEnd : lastQuarterToDate;
+  const previousMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const previousMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0);
+  const previousMonthToDate = new Date(previousMonthStart.getFullYear(), previousMonthStart.getMonth(), Math.min(now.getDate(), previousMonthEnd.getDate()));
+  const previousYearToDate = new Date(now.getFullYear() - 1, now.getMonth(), Math.min(now.getDate(), new Date(now.getFullYear() - 1, now.getMonth() + 1, 0).getDate()));
+  const lastWeekStart = addDays(startOfWeek, -7);
+  if (preset === 'today') return [today, today];
+  if (preset === 'yesterday') { const yesterday = dateValue(addDays(startOfDay, -1)); return [yesterday, yesterday]; }
+  if (preset === 'last-7-days') return [dateValue(addDays(startOfDay, -6)), today];
+  if (preset === 'last-30-days') return [dateValue(addDays(startOfDay, -29)), today];
+  if (preset === 'this-week') return [dateValue(startOfWeek), dateValue(addDays(startOfWeek, 6))];
+  if (preset === 'this-week-to-date') return [dateValue(startOfWeek), today];
+  if (preset === 'last-week') return [dateValue(lastWeekStart), dateValue(addDays(lastWeekStart, 6))];
+  if (preset === 'last-week-to-date') return [dateValue(lastWeekStart), dateValue(addDays(lastWeekStart, daysSinceWeekStart))];
+  if (preset === 'this-month') return [monthStartDate(now.getFullYear(), now.getMonth() + 1), monthEndDate(now.getFullYear(), now.getMonth() + 1)];
+  if (preset === 'this-month-to-date') return [monthStartDate(now.getFullYear(), now.getMonth() + 1), today];
+  if (preset === 'last-month') return [dateValue(previousMonthStart), dateValue(previousMonthEnd)];
+  if (preset === 'last-month-to-date') return [dateValue(previousMonthStart), dateValue(previousMonthToDate)];
+  if (preset === 'this-quarter') return [dateValue(thisQuarterStart), dateValue(new Date(thisQuarterStart.getFullYear(), thisQuarterStart.getMonth() + 3, 0))];
+  if (preset === 'this-quarter-to-date') return [dateValue(thisQuarterStart), today];
+  if (preset === 'last-quarter') return [dateValue(lastQuarterStart), dateValue(lastQuarterEnd)];
+  if (preset === 'last-quarter-to-date') return [dateValue(lastQuarterStart), dateValue(lastQuarterToDateEnd)];
+  if (preset === 'this-year') return [monthStartDate(now.getFullYear(), 1), monthEndDate(now.getFullYear(), 12)];
+  if (preset === 'this-year-to-date') return [monthStartDate(now.getFullYear(), 1), today];
+  if (preset === 'last-year') return [monthStartDate(now.getFullYear() - 1, 1), monthEndDate(now.getFullYear() - 1, 12)];
+  if (preset === 'last-year-to-date') return [monthStartDate(now.getFullYear() - 1, 1), dateValue(previousYearToDate)];
   return null;
 }
 
 const dateRangeOptions = [
   { value: 'custom', label: 'Custom range' },
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: 'last-7-days', label: 'Last 7 days' },
+  { value: 'last-30-days', label: 'Last 30 days' },
+  { value: 'this-week', label: 'This week (Mon-Sun)' },
+  { value: 'this-week-to-date', label: 'This week-to-date' },
+  { value: 'last-week', label: 'Last week' },
+  { value: 'last-week-to-date', label: 'Last week-to-date' },
   { value: 'this-month', label: 'This month' },
+  { value: 'this-month-to-date', label: 'This month-to-date' },
   { value: 'last-month', label: 'Last month' },
+  { value: 'last-month-to-date', label: 'Last month-to-date' },
   { value: 'this-quarter', label: 'This quarter' },
   { value: 'this-quarter-to-date', label: 'This quarter-to-date' },
   { value: 'last-quarter', label: 'Last quarter' },
+  { value: 'last-quarter-to-date', label: 'Last quarter-to-date' },
   { value: 'this-year', label: 'This year' },
   { value: 'this-year-to-date', label: 'This year-to-date' },
   { value: 'last-year', label: 'Last year' },
