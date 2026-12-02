@@ -4,17 +4,48 @@ import { toast } from 'sonner';
 import { api, downloadFile, payload } from '../lib/api.js';
 import PageTitle from '../components/PageTitle.jsx';
 import { Button, Panel, Select } from '../components/Ui.jsx';
-import ReportingPeriodPicker from '../components/ReportingPeriodPicker.jsx';
+import CalendarDatePicker from '../components/CalendarDatePicker.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { formatMoney } from '../lib/format.js';
+import { monthEndDate, monthStartDate, periodRangeParams } from '../lib/period-range.js';
 
 const types = ['accrual', 'actual'];
 const genericBucketCodes = new Set(['REV', 'COS', 'OPEX', 'OINC', 'OEXP']);
 
-function comparePeriods(left, right) {
-  const yearOrder = left.financialYear.localeCompare(right.financialYear, undefined, { numeric: true });
-  return yearOrder || Number(left.month) - Number(right.month);
+function dateValue(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
+
+function rangeForPreset(preset, now = new Date()) {
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  const day = now.getDate();
+  const quarterStart = Math.floor((month - 1) / 3) * 3 + 1;
+  const today = dateValue(now);
+  if (preset === 'this-month') return [monthStartDate(year, month), today];
+  if (preset === 'last-month') { const previous = new Date(year, month - 2, 1); return [monthStartDate(previous.getFullYear(), previous.getMonth() + 1), monthEndDate(previous.getFullYear(), previous.getMonth() + 1)]; }
+  if (preset === 'this-quarter') return [monthStartDate(year, quarterStart), monthEndDate(year, quarterStart + 2)];
+  if (preset === 'this-quarter-to-date') return [monthStartDate(year, quarterStart), today];
+  if (preset === 'last-quarter') { const start = new Date(year, quarterStart - 4, 1); return [monthStartDate(start.getFullYear(), start.getMonth() + 1), monthEndDate(start.getFullYear(), start.getMonth() + 3)]; }
+  if (preset === 'this-year') return [monthStartDate(year, 1), monthEndDate(year, 12)];
+  if (preset === 'this-year-to-date') return [monthStartDate(year, 1), today];
+  if (preset === 'last-year') return [monthStartDate(year - 1, 1), monthEndDate(year - 1, 12)];
+  if (preset === 'last-year-to-date') { const previousDay = Math.min(day, new Date(year - 1, month, 0).getDate()); const previousYearDate = new Date(year - 1, month - 1, previousDay); return [monthStartDate(year - 1, 1), dateValue(previousYearDate)]; }
+  return null;
+}
+
+const dateRangeOptions = [
+  { value: 'custom', label: 'Custom range' },
+  { value: 'this-month', label: 'This month' },
+  { value: 'last-month', label: 'Last month' },
+  { value: 'this-quarter', label: 'This quarter' },
+  { value: 'this-quarter-to-date', label: 'This quarter-to-date' },
+  { value: 'last-quarter', label: 'Last quarter' },
+  { value: 'this-year', label: 'This year' },
+  { value: 'this-year-to-date', label: 'This year-to-date' },
+  { value: 'last-year', label: 'Last year' },
+  { value: 'last-year-to-date', label: 'Last year-to-date' }
+];
 
 function PnlItemPicker({ items, value, onChange }) {
   const [search, setSearch] = useState('');
@@ -42,8 +73,9 @@ export default function ReportsPage() {
   const { currency } = useSettings();
   const cash = (value) => formatMoney(value, currency);
   const [filters, setFilters] = useState({ company: '', sbClass: '' });
-  const [periodFrom, setPeriodFrom] = useState({ financialYear: '', month: '' });
-  const [periodTo, setPeriodTo] = useState({ financialYear: '', month: '' });
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [dateRangePreset, setDateRangePreset] = useState('all');
   const [companies, setCompanies] = useState([]);
   const [subCompanies, setSubCompanies] = useState([]);
   const [pnlItems, setPnlItems] = useState([]);
@@ -74,9 +106,8 @@ export default function ReportsPage() {
 
   const query = useMemo(() => ({
     ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value)),
-    ...(periodFrom.financialYear && periodFrom.month ? { periodFromYear: periodFrom.financialYear, periodFromMonth: periodFrom.month } : {}),
-    ...(periodTo.financialYear && periodTo.month ? { periodToYear: periodTo.financialYear, periodToMonth: periodTo.month } : {})
-  }), [filters, periodFrom, periodTo]);
+    ...periodRangeParams(dateFrom, dateTo)
+  }), [filters, dateFrom, dateTo]);
   useEffect(() => {
     let active = true;
     setReport(null);
@@ -93,14 +124,28 @@ export default function ReportsPage() {
     if (field === 'company') { setSubCompanies([]); setSubCompaniesLoading(Boolean(value)); }
     setFilters((current) => ({ ...current, [field]: value, ...(field === 'company' ? { sbClass: '' } : {}) }));
   };
-  const updatePeriod = (bound) => (value) => {
+  const updateDate = (bound) => (value) => {
+    setDateRangePreset('custom');
     if (bound === 'from') {
-      setPeriodFrom(value);
-      if (value.financialYear && value.month && periodTo.financialYear && periodTo.month && comparePeriods(value, periodTo) > 0) setPeriodTo(value);
+      setDateFrom(value);
+      if (value && dateTo && value > dateTo) setDateTo(value);
       return;
     }
-    setPeriodTo(value);
-    if (value.financialYear && value.month && periodFrom.financialYear && periodFrom.month && comparePeriods(value, periodFrom) < 0) setPeriodFrom(value);
+    setDateTo(value);
+    if (value && dateFrom && value < dateFrom) setDateFrom(value);
+  };
+  const updateDateRangePreset = (event) => {
+    const preset = event.target.value;
+    if (!preset) {
+      setDateRangePreset('all');
+      setDateFrom('');
+      setDateTo('');
+      return;
+    }
+    setDateRangePreset(preset);
+    if (preset === 'custom') return;
+    const range = rangeForPreset(preset);
+    if (range) { setDateFrom(range[0]); setDateTo(range[1]); }
   };
   const exportReport = async () => {
     try { await downloadFile('/export/pnl', 'pnl-report.xlsx', { ...query, mode: 'both', ...(selectedPnlItems.length ? { accountCategories: selectedPnlItems.join(',') } : {}) }); }
@@ -130,13 +175,14 @@ export default function ReportsPage() {
 
   return <>
     <PageTitle title="Reports" description="Review and export the detailed P&L statement by company, sub-company, P&L item and period." action={<Button variant="outline" onClick={exportReport}><Download size={15}/> Export report</Button>}/>
-    <Panel className="mb-4 p-4"><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+    <Panel className="mb-4 p-4"><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
       <Select label="Company" value={filters.company} onChange={update('company')} placeholder="All companies" options={companies.map((company) => ({ value: company._id, label: company.name }))}/>
       <Select label="Sub-company" value={filters.sbClass} onChange={update('sbClass')} placeholder="All sub-companies" disabled={!filters.company || subCompaniesLoading} options={[{ value: 'none', label: 'Company-wide (no sub-company)' }, ...subCompanies.map((subCompany) => ({ value: subCompany._id, label: subCompany.name }))]}/>
-      <ReportingPeriodPicker label="From period" financialYear={periodFrom.financialYear} month={periodFrom.month} onChange={updatePeriod('from')} placeholder="Beginning" allowClear/>
-      <ReportingPeriodPicker label="To period" financialYear={periodTo.financialYear} month={periodTo.month} onChange={updatePeriod('to')} placeholder="Current" allowClear/>
+      <Select label="Date range" value={dateRangePreset === 'all' ? '' : dateRangePreset} onChange={updateDateRangePreset} placeholder="All periods" options={dateRangeOptions}/>
+      <CalendarDatePicker label="From date" value={dateFrom} onChange={updateDate('from')} placeholder="Beginning" allowClear/>
+      <CalendarDatePicker label="To date" value={dateTo} onChange={updateDate('to')} placeholder="Current" allowClear/>
       <PnlItemPicker items={pnlItems} value={selectedPnlItems} onChange={setSelectedPnlItems}/>
-    </div></Panel>
+    </div><p className="mt-2 text-xs text-slate-400">Date ranges filter whole months. Day-level filtering is unavailable because financial records are stored by month.</p></Panel>
 
     <Panel className="overflow-hidden"><div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-semibold text-ink">Financial summary</h2><p className="mt-1 text-xs text-slate-400">Detailed P&L lines, subtotals and percentages. Accrual and Actual amounts are shown separately.</p></div>
       {loading ? <div className="py-16 text-center text-sm text-slate-400">Loading report…</div> : !visibleRows.length ? <div className="py-12 text-center text-sm text-slate-400">No P&amp;L items match this filter and period.</div> : <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="w-[55%] px-5 py-3 text-left">P&amp;L details</th><th className="px-5 py-3 text-right">Accrual ({currency})</th><th className="px-5 py-3 text-right">Actual ({currency})</th></tr></thead><tbody>{visibleRows.map((row) => {
