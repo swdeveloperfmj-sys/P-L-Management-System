@@ -5,9 +5,10 @@ import { api, downloadFile, payload } from '../lib/api.js';
 import { downloadProfitAndLossPdf } from '../lib/pdf.js';
 import PageTitle from '../components/PageTitle.jsx';
 import { Button, EmptyState, Panel, Select } from '../components/Ui.jsx';
-import ReportingPeriodPicker from '../components/ReportingPeriodPicker.jsx';
+import CalendarDatePicker from '../components/CalendarDatePicker.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { formatMoney } from '../lib/format.js';
+import { periodFromDate, periodRangeParams } from '../lib/period-range.js';
 
 const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -79,8 +80,8 @@ export default function ConsolidatePage() {
   const [subCompanies, setSubCompanies] = useState([]);
   const [sbClass, setSBClass] = useState('');
   const [subCompaniesLoading, setSubCompaniesLoading] = useState(false);
-  const [periodFrom, setPeriodFrom] = useState({ financialYear: '', month: '' });
-  const [periodTo, setPeriodTo] = useState({ financialYear: '', month: '' });
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [lookupsLoading, setLookupsLoading] = useState(true);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState(null);
@@ -125,8 +126,7 @@ export default function ConsolidatePage() {
     setLoading(true);
     setReport(null);
     const params = {
-      ...(periodFrom.financialYear && periodFrom.month ? { periodFromYear: periodFrom.financialYear, periodFromMonth: periodFrom.month } : {}),
-      ...(periodTo.financialYear && periodTo.month ? { periodToYear: periodTo.financialYear, periodToMonth: periodTo.month } : {}),
+      ...periodRangeParams(dateFrom, dateTo),
       ...(sbClass ? { sbClass } : {})
     };
     Promise.all(companyIds.map((company) => api.get('/pnl', { params: { ...params, company } })))
@@ -134,7 +134,7 @@ export default function ConsolidatePage() {
       .catch((error) => { if (active) toast.error(error.userMessage); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [periodFrom, periodTo, lookupsLoading, sbClass, selectedKey]);
+  }, [dateFrom, dateTo, lookupsLoading, sbClass, selectedKey]);
 
   const allSelected = companies.length > 0 && selectedCompanies.length === companies.length;
   const setCompanySelection = (next) => { setSelectedCompanies(next); setSBClass(''); setSubCompanies([]); };
@@ -142,8 +142,10 @@ export default function ConsolidatePage() {
     ? selectedCompanies.filter((companyId) => companyId !== id)
     : [...selectedCompanies, id]);
   const cash = (value) => formatMoney(value, currency);
-  const hasPeriodFrom = Boolean(periodFrom.financialYear && periodFrom.month);
-  const hasPeriodTo = Boolean(periodTo.financialYear && periodTo.month);
+  const periodFrom = periodFromDate(dateFrom);
+  const periodTo = periodFromDate(dateTo);
+  const hasPeriodFrom = Boolean(periodFrom);
+  const hasPeriodTo = Boolean(periodTo);
   const yearRangeLabel = hasPeriodFrom && hasPeriodTo
     ? periodFrom.financialYear === periodTo.financialYear ? periodFrom.financialYear : `${periodFrom.financialYear} to ${periodTo.financialYear}`
     : hasPeriodFrom ? `${periodFrom.financialYear} onward`
@@ -155,18 +157,15 @@ export default function ConsolidatePage() {
   const selectedSubCompany = sbClass === 'none'
     ? 'Company-wide (no sub-company)'
     : subCompanies.find((subCompany) => subCompany._id === sbClass)?.name;
-  const comparePeriods = (left, right) => {
-    const yearDifference = Number(left.financialYear) - Number(right.financialYear);
-    return yearDifference || Number(left.month) - Number(right.month);
+  const updateDateFrom = (value) => {
+    setDateFrom(value);
+    if (value && dateTo && value > dateTo) setDateTo(value);
   };
-  const updatePeriodFrom = (value) => {
-    setPeriodFrom(value);
-    if (hasPeriodTo && comparePeriods(value, periodTo) > 0) setPeriodTo(value);
+  const updateDateTo = (value) => {
+    setDateTo(value);
+    if (value && dateFrom && value < dateFrom) setDateFrom(value);
   };
-  const updatePeriodTo = (value) => {
-    setPeriodTo(value);
-    if (hasPeriodFrom && comparePeriods(value, periodFrom) < 0) setPeriodFrom(value);
-  };
+  const dateRangeLabel = dateFrom && dateTo ? `${dateFrom} to ${dateTo}` : dateFrom ? `${dateFrom} onward` : dateTo ? `Through ${dateTo}` : 'All reporting dates';
   const exportReport = async () => {
     if (!report || !selectedKey) return;
     try {
@@ -209,8 +208,8 @@ export default function ConsolidatePage() {
     <Panel className="no-print mb-4 p-4">
       <div className="grid gap-4">
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          <ReportingPeriodPicker label="From period" financialYear={periodFrom.financialYear} month={periodFrom.month} onChange={updatePeriodFrom} placeholder="Beginning" allowClear disabled={lookupsLoading}/>
-          <ReportingPeriodPicker label="To period" financialYear={periodTo.financialYear} month={periodTo.month} onChange={updatePeriodTo} placeholder="Current" allowClear disabled={lookupsLoading}/>
+          <CalendarDatePicker label="From date" value={dateFrom} onChange={updateDateFrom} placeholder="Beginning" allowClear disabled={lookupsLoading}/>
+          <CalendarDatePicker label="To date" value={dateTo} onChange={updateDateTo} placeholder="Current" allowClear disabled={lookupsLoading}/>
           <Select
             label="Sub-company"
             value={sbClass}
@@ -223,7 +222,7 @@ export default function ConsolidatePage() {
             ]}
           />
         </div>
-        <p className="-mt-2 text-xs text-slate-400">Choose one company to filter its sub-companies. With multiple companies selected, all their sub-companies are included.</p>
+        <p className="-mt-2 text-xs text-slate-400">Choose one company to filter its sub-companies. With multiple companies selected, all their sub-companies are included. Selected range: {dateRangeLabel}. Date filters include the full selected months.</p>
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>

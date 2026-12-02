@@ -5,13 +5,25 @@ import { api, downloadFile, payload } from '../lib/api.js';
 import { downloadProfitAndLossPdf } from '../lib/pdf.js';
 import PageTitle from '../components/PageTitle.jsx';
 import { Button, EmptyState, Panel, Select } from '../components/Ui.jsx';
-import ReportingPeriodPicker from '../components/ReportingPeriodPicker.jsx';
+import CalendarDatePicker from '../components/CalendarDatePicker.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { formatMoney } from '../lib/format.js';
+import { monthEndDate, monthStartDate, periodFromDate, periodRangeParams, sameMonth } from '../lib/period-range.js';
 
 const monthOptions = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const genericBucketCodes = new Set(['REV', 'COS', 'OPEX', 'OINC', 'OEXP']);
-const financialYearPattern = /^(?:\d{4}|\d{4}[-/]\d{2,4})$/;
+
+function currentMonthRange() {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  return { dateFrom: monthStartDate(year, month), dateTo: monthEndDate(year, month) };
+}
+
+function reportQuery(filters) {
+  const { dateFrom: _dateFrom, dateTo: _dateTo, ...query } = filters;
+  return query;
+}
 
 function valuesFrom(data, categories) {
   const result = {};
@@ -27,13 +39,14 @@ function valuesFrom(data, categories) {
 export default function PnlPage() {
   const { currency } = useSettings();
   const currencyFormat = (value) => formatMoney(value, currency);
-  const [filters, setFilters] = useState({ company: '', sbClass: '', financialYear: String(new Date().getFullYear()), month: String(new Date().getMonth() + 1) });
+  const [filters, setFilters] = useState(() => ({ company: '', sbClass: '', ...currentMonthRange() }));
   const [companies, setCompanies] = useState([]);
   const [subCompanies, setSubCompanies] = useState([]);
   const [subCompaniesLoading, setSubCompaniesLoading] = useState(false);
   const [categories, setCategories] = useState([]);
   const [lookupsLoading, setLookupsLoading] = useState(true);
   const [lockedFilters, setLockedFilters] = useState(null);
+  const [entryPeriod, setEntryPeriod] = useState(null);
   const [data, setData] = useState(null);
   const [values, setValues] = useState({});
   const [expanded, setExpanded] = useState({});
@@ -81,7 +94,7 @@ export default function PnlPage() {
     if (!lockedFilters) return undefined;
     let active = true;
     setLoading(true);
-    api.get('/pnl', { params: { ...lockedFilters, mode: 'both' } })
+    api.get('/pnl', { params: { ...reportQuery(lockedFilters), mode: 'both' } })
       .then((response) => {
         if (!active) return;
         const statement = payload(response);
@@ -103,17 +116,28 @@ export default function PnlPage() {
     }
     setFilters((current) => ({ ...current, [field]: value, ...(field === 'company' ? { sbClass: '' } : {}) }));
   };
+  const updateDate = (field) => (value) => {
+    setFilters((current) => ({
+      ...current,
+      [field]: value,
+      ...(field === 'dateFrom' && value && current.dateTo && value > current.dateTo ? { dateTo: value } : {}),
+      ...(field === 'dateTo' && value && current.dateFrom && value < current.dateFrom ? { dateFrom: value } : {})
+    }));
+  };
   const lockDetails = () => {
     if (!filters.company) return toast.error('Choose a company first.');
     if (!filters.sbClass) return toast.error('Choose a sub-company or Company-wide first.');
-    if (!financialYearPattern.test(filters.financialYear.trim())) return toast.error('Enter a financial year such as 2026 or 2026-27.');
-    if (!filters.month) return toast.error('Choose a month first.');
+    if (!filters.dateFrom || !filters.dateTo) return toast.error('Choose both a from date and a to date.');
+    if (filters.dateFrom > filters.dateTo) return toast.error('The from date must be before or equal to the to date.');
+    const periodParams = periodRangeParams(filters.dateFrom, filters.dateTo);
+    setEntryPeriod(sameMonth(filters.dateFrom, filters.dateTo) ? periodFromDate(filters.dateFrom) : null);
     setData(null);
     setValues({});
-    setLockedFilters({ ...filters, financialYear: filters.financialYear.trim(), month: Number(filters.month) });
+    setLockedFilters({ ...filters, ...periodParams });
   };
   const unlockDetails = () => {
     setLockedFilters(null);
+    setEntryPeriod(null);
     setData(null);
     setValues({});
     setExpanded({});
@@ -122,6 +146,7 @@ export default function PnlPage() {
 
   const saveStatement = async () => {
     if (!lockedFilters) return;
+    if (!entryPeriod) return toast.error('To edit P&L values, choose a date range within one month.');
     for (const category of entryCategories) {
       const entry = values[category._id] || {};
       for (const type of ['accrual', 'actual']) {
@@ -132,7 +157,7 @@ export default function PnlPage() {
     setSaving(true);
     try {
       const lines = (type) => entryCategories.map((category) => ({ accountCategory: category._id, amount: values[category._id]?.[type] ?? '' }));
-      await api.post('/pnl/entries', { ...lockedFilters, accrual: lines('accrual'), actual: lines('actual') });
+      await api.post('/pnl/entries', { company: lockedFilters.company, sbClass: lockedFilters.sbClass, financialYear: entryPeriod.financialYear, month: Number(entryPeriod.month), accrual: lines('accrual'), actual: lines('actual') });
       toast.success('ACC and ACT values saved.');
       setRefreshKey((value) => value + 1);
     } catch (error) { toast.error(error.userMessage); }
@@ -145,7 +170,7 @@ export default function PnlPage() {
   }));
   const exportStatement = async () => {
     if (!lockedFilters) return;
-    try { await downloadFile('/export/pnl', 'profit-and-loss.xlsx', { ...lockedFilters, mode: 'both' }); }
+    try { await downloadFile('/export/pnl', 'profit-and-loss.xlsx', { ...reportQuery(lockedFilters), mode: 'both' }); }
     catch (error) { toast.error(error.userMessage); }
   };
 
@@ -156,7 +181,7 @@ export default function PnlPage() {
       const types = ['accrual', 'actual'];
       const loaded = await Promise.all(types.map(async (type) => {
         const typeRow = data?.[type]?.pnlRows?.find((item) => item.key === row.key);
-        const responses = await Promise.all((typeRow?.categoryIds || []).map((accountCategory) => api.get('/pnl/details', { params: { ...lockedFilters, type, accountCategory } })));
+        const responses = await Promise.all((typeRow?.categoryIds || []).map((accountCategory) => api.get('/pnl/details', { params: { ...reportQuery(lockedFilters), type, accountCategory } })));
         return [type, responses.flatMap(payload)];
       }));
       setDetails((old) => ({ ...old, [row.key]: Object.fromEntries(loaded) }));
@@ -170,6 +195,11 @@ export default function PnlPage() {
   }
   const selectedCompany = companies.find((company) => company._id === lockedFilters?.company);
   const selectedSubCompany = subCompanies.find((subCompany) => subCompany._id === lockedFilters?.sbClass);
+  const startPeriod = periodFromDate(lockedFilters?.dateFrom);
+  const endPeriod = periodFromDate(lockedFilters?.dateTo);
+  const lockedPeriodLabel = startPeriod && endPeriod
+    ? `${monthOptions[Number(startPeriod.month) - 1]} ${startPeriod.financialYear}${startPeriod.financialYear === endPeriod.financialYear && startPeriod.month === endPeriod.month ? '' : ` to ${monthOptions[Number(endPeriod.month) - 1]} ${endPeriod.financialYear}`}`
+    : '';
   const rowsByType = Object.fromEntries(['accrual', 'actual'].map((type) => [
     type,
     new Map((data?.[type]?.pnlRows || []).map((row) => [row.key, row]))
@@ -181,8 +211,10 @@ export default function PnlPage() {
   }));
   const exportPdf = () => {
     if (!lockedFilters || !data || loading || !selectedCompany) return;
-    const yearLabel = lockedFilters.financialYear.replace(/[^a-zA-Z0-9_-]/g, '-');
-    const monthLabel = monthOptions[Number(lockedFilters.month) - 1];
+    const yearLabel = `${startPeriod.financialYear}-${endPeriod.financialYear}`.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const startLabel = `${monthOptions[Number(startPeriod.month) - 1]} ${startPeriod.financialYear}`;
+    const endLabel = `${monthOptions[Number(endPeriod.month) - 1]} ${endPeriod.financialYear}`;
+    const monthLabel = startLabel === endLabel ? startLabel : `${startLabel} to ${endLabel}`;
     const companyLabel = (selectedCompany.code || selectedCompany.name).replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
     try {
       downloadProfitAndLossPdf({
@@ -190,7 +222,7 @@ export default function PnlPage() {
         companies: [selectedCompany],
         subCompany: selectedSubCompany?.name || 'Company-wide (no sub-company)',
         consolidated: false,
-        financialYear: lockedFilters.financialYear,
+        financialYear: yearLabel,
         month: monthLabel,
         currency,
         filename: `profit-and-loss-${companyLabel}-${yearLabel}-${monthLabel.toLowerCase()}.pdf`
@@ -199,25 +231,27 @@ export default function PnlPage() {
   };
 
   return <>
-    <PageTitle title="P&L Statement" description="Select a company and sub-company, choose a period, then enter ACC and ACT amounts." action={<div className="no-print flex gap-2"><Button variant="outline" onClick={() => window.print()} disabled={!locked}><Printer size={15}/> Print</Button><Button variant="outline" onClick={exportPdf} disabled={!locked || loading || !data}><Download size={15}/> Download PDF</Button><Button variant="outline" onClick={exportStatement} disabled={!locked}><Download size={15}/> Excel export</Button></div>}/>
+    <PageTitle title="P&L Statement" description="Select a company and sub-company, choose a date range, then lock it to view the statement." action={<div className="no-print flex gap-2"><Button variant="outline" onClick={() => window.print()} disabled={!locked}><Printer size={15}/> Print</Button><Button variant="outline" onClick={exportPdf} disabled={!locked || loading || !data}><Download size={15}/> Download PDF</Button><Button variant="outline" onClick={exportStatement} disabled={!locked}><Download size={15}/> Excel export</Button></div>}/>
     <Panel className="no-print mb-4 p-4">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1.3fr_1.3fr] lg:items-end">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4 xl:items-end">
         <Select label="Company" value={filters.company} onChange={updateFilter('company')} placeholder="Select company" disabled={locked || lookupsLoading} options={companies.map((company) => ({ value: company._id, label: company.name }))}/>
         <Select label="Sub-company" value={filters.sbClass} onChange={updateFilter('sbClass')} placeholder="Choose sub-company" disabled={locked || !filters.company || subCompaniesLoading} options={[{ value: 'none', label: 'Company-wide (no sub-company)' }, ...subCompanies.map((subCompany) => ({ value: subCompany._id, label: subCompany.name }))]}/>
-        <ReportingPeriodPicker financialYear={filters.financialYear} month={filters.month} onChange={(period) => setFilters((current) => ({ ...current, ...period }))} disabled={locked}/>
+        <CalendarDatePicker label="From date" value={filters.dateFrom} onChange={updateDate('dateFrom')} disabled={locked}/>
+        <CalendarDatePicker label="To date" value={filters.dateTo} onChange={updateDate('dateTo')} disabled={locked}/>
       </div>
+      <p className="mt-2 text-xs text-slate-400">Choose exact dates. Financial entries are stored by month, so the report includes each full month touched by this range.</p>
       <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm text-slate-500">{locked ? <>Period locked for <strong>{selectedCompany?.name}</strong> · <strong>{selectedSubCompany?.name || 'Company-wide'}</strong> · {monthOptions[Number(lockedFilters.month) - 1]} {lockedFilters.financialYear}. ACC and ACT fields are below.</> : 'Choose a company and sub-company, financial year and month, then open the ACC and ACT fields below.'}</p>
+        <p className="text-sm text-slate-500">{locked ? <>Period locked for <strong>{selectedCompany?.name}</strong> · <strong>{selectedSubCompany?.name || 'Company-wide'}</strong> · {lockedFilters.dateFrom} to {lockedFilters.dateTo} ({lockedPeriodLabel}).</> : 'Choose a company and sub-company, select From and To dates, then lock the range to load the P&L report.'}</p>
         {locked
           ? <Button type="button" variant="outline" className="min-h-11 min-w-44 shrink-0" onClick={unlockDetails}><Unlock size={16}/><span>Change period</span></Button>
           : <Button type="button" className="min-h-11 min-w-52 shrink-0 bg-blue-700 px-5 text-base font-semibold shadow-md hover:bg-blue-800" onClick={lockDetails}><Lock size={17}/><span>Lock details &amp; continue</span></Button>}
       </div>
     </Panel>
 
-    {!locked ? <Panel><EmptyState title="Choose and lock a reporting period" description="Select the company and sub-company, choose the financial year and month from the calendar, then click Lock details to load the P&L input lines."/></Panel> : <>
-      <Panel className="no-print mb-4 overflow-hidden">
+    {!locked ? <Panel><EmptyState title="Choose and lock a reporting period" description="Select the company and sub-company, choose From and To dates, then click Lock details to load the P&L statement."/></Panel> : <>
+      {entryPeriod ? <Panel className="no-print mb-4 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-          <div><h2 className="text-sm font-semibold text-ink">Enter P&L values</h2><p className="mt-1 text-xs text-slate-400">Enter the detail lines below. ACC and ACT are saved separately; calculated totals appear in the statement.</p></div>
+          <div><h2 className="text-sm font-semibold text-ink">Enter P&amp;L values for {lockedPeriodLabel}</h2><p className="mt-1 text-xs text-slate-400">This range is within one month. ACC and ACT are saved for the full month.</p></div>
         </div>
         {!entryCategories.length ? <EmptyState title="P&L fields are not set up" description="Run npm run seed from the project folder to add the workbook P&L lines."/> : <div className="overflow-x-auto">
           <table className="w-full min-w-[620px] text-sm">
@@ -232,13 +266,13 @@ export default function PnlPage() {
         <div className="flex justify-end border-t border-slate-100 px-5 py-4">
           <Button onClick={saveStatement} disabled={saving || loading || !data || !entryCategories.length}>{saving ? 'SAVING...' : 'SAVE'}</Button>
         </div>
-      </Panel>
+      </Panel> : <Panel className="no-print mb-4 p-4"><h2 className="text-sm font-semibold text-ink">Multi-month report - read only</h2><p className="mt-1 text-sm text-slate-500">This range covers more than one month, so it can be viewed and exported but not saved as one monthly entry. To edit values, unlock and choose dates within the same month.</p></Panel>}
 
       <Panel className="print-card overflow-hidden">
         <div className="border-b border-slate-100 px-5 py-4"><div className="text-center">
           <div className="text-xs font-semibold uppercase tracking-[.17em] text-blue-600">Profit and Loss</div>
-          <h2 className="mt-1 text-lg font-semibold text-ink">{selectedCompany?.name || 'Company'} · {selectedSubCompany?.name || 'Company-wide'} · {lockedFilters.financialYear}</h2>
-          <p className="mt-1 text-xs text-slate-400">{monthOptions[Number(lockedFilters.month) - 1]} · {currency}</p>
+          <h2 className="mt-1 text-lg font-semibold text-ink">{selectedCompany?.name || 'Company'} · {selectedSubCompany?.name || 'Company-wide'}</h2>
+          <p className="mt-1 text-xs text-slate-400">{lockedPeriodLabel} · {lockedFilters.dateFrom} to {lockedFilters.dateTo} · {currency}</p>
         </div></div>
         {loading && !data ? <div className="px-5 py-16 text-center text-sm text-slate-400">Loading statement…</div> : !data ? <EmptyState title="No statement data" description="The statement could not be loaded for this company and month."/> : <div className="overflow-x-auto">
           <table className="w-full min-w-[660px] text-sm">
