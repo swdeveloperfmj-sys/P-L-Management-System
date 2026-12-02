@@ -306,7 +306,7 @@ function StatementRow({ row, rowsByType, types, cash, onExpand, expanded, detail
     </tr>
     {isOpen && <tr><td colSpan={types.length + 1} className="bg-slate-50/60 px-8 py-2">
       {types.map((type) => <div key={type} className="mb-2 last:mb-0">
-        <div className="mb-1 text-[10px] font-semibold uppercase text-slate-400">{type === 'accrual' ? 'Accrual accounts' : 'Actual accounts'}</div>
+        <div className="mb-1 text-[10px] font-semibold uppercase text-slate-400">{type === 'accrual' ? 'Accrued accounts' : 'Actual accounts'}</div>
         {(details[row.key]?.[type] || []).length ? details[row.key][type].map((line) => <div key={line._id} className="flex justify-between gap-3 py-1 text-xs text-slate-500"><span>{line.accountCode ? `${line.accountCode} · ` : ''}{line.accountDescription}</span><span className="tabular-nums">{cash(line.amount)}</span></div>) : <div className="text-xs text-slate-400">No account lines in this field.</div>}
       </div>)}
     </td></tr>}

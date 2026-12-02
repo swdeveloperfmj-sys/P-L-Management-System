@@ -247,7 +247,7 @@ export default function ConsolidatePage() {
     <Panel className="overflow-hidden print-card">
       <div className="border-b border-slate-100 px-5 py-4">
         <h2 className="text-sm font-semibold text-ink">Consolidated P&amp;L statement</h2>
-        <p className="mt-1 text-xs text-slate-400">{allSelected ? 'All companies' : `${selectedCompanies.length} selected companies`} · {selectedCompanies.length === 1 ? selectedSubCompany || 'All sub-companies' : 'All sub-companies'} · {yearRangeLabel} · {monthRangeLabel} · Accrual and Actual amounts are shown separately.</p>
+        <p className="mt-1 text-xs text-slate-400">{allSelected ? 'All companies' : `${selectedCompanies.length} selected companies`} · {selectedCompanies.length === 1 ? selectedSubCompany || 'All sub-companies' : 'All sub-companies'} · {yearRangeLabel} · {monthRangeLabel} · Accrued and Actual amounts are shown separately.</p>
       </div>
       {!companies.length && !lookupsLoading
         ? <EmptyState title="No companies available" description="Add companies first to calculate consolidated totals."/>
@@ -259,7 +259,7 @@ export default function ConsolidatePage() {
             ? <EmptyState title="No totals available" description="The selected companies could not be loaded."/>
             : <div className="overflow-x-auto">
               <table className="w-full min-w-[620px] text-sm">
-                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-3 text-left">Description</th><th className="px-5 py-3 text-right">Accrual ({currency})</th><th className="px-5 py-3 text-right">Actual ({currency})</th></tr></thead>
+                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-3 text-left">Description</th><th className="px-5 py-3 text-right">Accrued ({currency})</th><th className="px-5 py-3 text-right">Actual ({currency})</th></tr></thead>
                 <tbody>{report.rows.map((row) => {
                   if (row.kind === 'section') return <tr key={row.key} className="border-t border-slate-200 bg-slate-50"><td colSpan={3} className="px-5 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-500">{row.label}</td></tr>;
                   const emphasized = ['net-income', 'gross-profit', 'operating-profit', 'profit-after-finance'].includes(row.key) || row.kind === 'total';

@@ -9,7 +9,7 @@ import { Button, Panel, Select } from '../components/Ui.jsx';
 const kinds = {
   companies: { label: 'Companies', required: ['code', 'name'], fields: ['code', 'name', 'legalName', 'email', 'phone', 'currency'] },
   accounts: { label: 'Accounts', required: ['description', 'categoryCode'], fields: ['code', 'description', 'categoryCode', 'companyCode'] },
-  accruals: { label: 'Accrual records', required: ['companyCode', 'categoryCode', 'accountDescription', 'financialYear', 'month', 'amount'], fields: ['companyCode', 'categoryCode', 'accountCode', 'accountDescription', 'financialYear', 'month', 'amount', 'remarks'] },
+  accruals: { label: 'Accrued records', required: ['companyCode', 'categoryCode', 'accountDescription', 'financialYear', 'month', 'amount'], fields: ['companyCode', 'categoryCode', 'accountCode', 'accountDescription', 'financialYear', 'month', 'amount', 'remarks'] },
   actuals: { label: 'Actual records', required: ['companyCode', 'categoryCode', 'accountDescription', 'financialYear', 'month', 'amount'], fields: ['companyCode', 'categoryCode', 'accountCode', 'accountDescription', 'financialYear', 'month', 'amount', 'remarks'] }
 };
 const labelize = (field) => field.replaceAll(/([A-Z])/g, ' $1').replaceAll('_', ' ').replace(/^./, (s) => s.toUpperCase());
