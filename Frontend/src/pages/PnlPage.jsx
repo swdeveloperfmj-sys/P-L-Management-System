@@ -255,10 +255,10 @@ export default function PnlPage() {
         </div>
         {!entryCategories.length ? <EmptyState title="P&L fields are not set up" description="Run npm run seed from the project folder to add the workbook P&L lines."/> : <div className="overflow-x-auto">
           <table className="w-full min-w-[620px] text-sm">
-            <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="w-[55%] px-5 py-3 text-left">P&L field</th><th className="px-5 py-3 text-right">ACC ({currency})</th><th className="px-5 py-3 text-right">ACT ({currency})</th></tr></thead>
+            <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="w-[55%] px-5 py-3 text-left">P&L field</th><th className="px-5 py-3 text-center">ACC ({currency})</th><th className="px-5 py-3 text-center">ACT ({currency})</th></tr></thead>
             <tbody className="divide-y divide-slate-100">{entryCategories.map((category) => <tr key={category._id} className="hover:bg-slate-50/60">
               <td className="px-5 py-2.5 text-slate-600">{category.name}</td>
-              {['accrual', 'actual'].map((type) => <td key={type} className="px-5 py-2"><input type="text" inputMode="decimal" value={values[category._id]?.[type] ?? ''} onChange={updateValue(category._id, type)} placeholder="0.00" aria-label={`${category.name} ${type === 'accrual' ? 'ACC' : 'ACT'} amount`} disabled={loading || saving || !data} className="w-full max-w-[220px] rounded-md border border-slate-200 bg-white px-3 py-2 text-right tabular-nums placeholder:text-slate-300 focus:border-blue-400 focus:outline-none disabled:bg-slate-50"/></td>)}
+              {['accrual', 'actual'].map((type) => <td key={type} className="px-5 py-2"><input type="text" inputMode="decimal" value={values[category._id]?.[type] ?? ''} onChange={updateValue(category._id, type)} placeholder="0.00" aria-label={`${category.name} ${type === 'accrual' ? 'ACC' : 'ACT'} amount`} disabled={loading || saving || !data} className="mx-auto w-full max-w-[220px] rounded-md border border-slate-200 bg-white px-3 py-2 text-right tabular-nums placeholder:text-slate-300 focus:border-blue-400 focus:outline-none disabled:bg-slate-50"/></td>)}
             </tr>)}</tbody>
           </table>
         </div>}
@@ -306,7 +306,7 @@ function StatementRow({ row, rowsByType, types, cash, onExpand, expanded, detail
     </tr>
     {isOpen && <tr><td colSpan={types.length + 1} className="bg-slate-50/60 px-8 py-2">
       {types.map((type) => <div key={type} className="mb-2 last:mb-0">
-        <div className="mb-1 text-[10px] font-semibold uppercase text-slate-400">{type === 'accrual' ? 'Accrual accounts' : 'Actual accounts'}</div>
+        <div className="mb-1 text-[10px] font-semibold uppercase text-slate-400">{type === 'accrual' ? 'Accrued accounts' : 'Actual accounts'}</div>
         {(details[row.key]?.[type] || []).length ? details[row.key][type].map((line) => <div key={line._id} className="flex justify-between gap-3 py-1 text-xs text-slate-500"><span>{line.accountCode ? `${line.accountCode} · ` : ''}{line.accountDescription}</span><span className="tabular-nums">{cash(line.amount)}</span></div>) : <div className="text-xs text-slate-400">No account lines in this field.</div>}
       </div>)}
     </td></tr>}

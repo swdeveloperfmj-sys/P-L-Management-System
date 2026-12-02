@@ -102,7 +102,7 @@ function renderPage({ page, pageIndex, pageCount, rows, companies, financialYear
   const headerHeight = 27;
   fillRect(margin, tableTop - headerHeight, tableWidth, headerHeight, '0.08 0.22 0.42');
   drawText('Description', margin + 9, tableTop - 17, 8, true, '1 1 1');
-  rightText(`Accrual (${currency})`, 420, tableTop - 17, 8, true, '1 1 1');
+  rightText(`Accrued (${currency})`, 420, tableTop - 17, 8, true, '1 1 1');
   rightText(`Actual (${currency})`, pageWidth - margin - 9, tableTop - 17, 8, true, '1 1 1');
 
   let rowBottom = tableTop - headerHeight;
