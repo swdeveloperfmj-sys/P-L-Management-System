@@ -5,6 +5,7 @@ import { api, downloadFile, payload } from '../lib/api.js';
 import { downloadProfitAndLossPdf } from '../lib/pdf.js';
 import PageTitle from '../components/PageTitle.jsx';
 import { Button, EmptyState, Panel, Select } from '../components/Ui.jsx';
+import ReportingPeriodPicker from '../components/ReportingPeriodPicker.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { formatMoney } from '../lib/format.js';
 
@@ -78,11 +79,8 @@ export default function ConsolidatePage() {
   const [subCompanies, setSubCompanies] = useState([]);
   const [sbClass, setSBClass] = useState('');
   const [subCompaniesLoading, setSubCompaniesLoading] = useState(false);
-  const [years, setYears] = useState([]);
-  const [financialYearFrom, setFinancialYearFrom] = useState('');
-  const [financialYearTo, setFinancialYearTo] = useState('');
-  const [monthFrom, setMonthFrom] = useState('');
-  const [monthTo, setMonthTo] = useState('');
+  const [periodFrom, setPeriodFrom] = useState({ financialYear: '', month: '' });
+  const [periodTo, setPeriodTo] = useState({ financialYear: '', month: '' });
   const [lookupsLoading, setLookupsLoading] = useState(true);
   const [loading, setLoading] = useState(false);
   const [report, setReport] = useState(null);
@@ -102,13 +100,12 @@ export default function ConsolidatePage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.get('/companies?limit=100'), api.get('/financial-periods?limit=100')])
-      .then(([companyResponse, periodResponse]) => {
+    api.get('/companies?limit=100')
+      .then((companyResponse) => {
         if (!active) return;
         const companyList = payload(companyResponse);
         setCompanies(companyList);
         setSelectedCompanies(companyList.map((company) => company._id));
-        setYears([...new Set(payload(periodResponse).map((period) => period.financialYear))].sort());
       })
       .catch((error) => { if (active) toast.error(error.userMessage); })
       .finally(() => { if (active) setLookupsLoading(false); });
@@ -128,10 +125,8 @@ export default function ConsolidatePage() {
     setLoading(true);
     setReport(null);
     const params = {
-      ...(financialYearFrom ? { financialYearFrom } : {}),
-      ...(financialYearTo ? { financialYearTo } : {}),
-      ...(monthFrom ? { monthFrom } : {}),
-      ...(monthTo ? { monthTo } : {}),
+      ...(periodFrom.financialYear && periodFrom.month ? { periodFromYear: periodFrom.financialYear, periodFromMonth: periodFrom.month } : {}),
+      ...(periodTo.financialYear && periodTo.month ? { periodToYear: periodTo.financialYear, periodToMonth: periodTo.month } : {}),
       ...(sbClass ? { sbClass } : {})
     };
     Promise.all(companyIds.map((company) => api.get('/pnl', { params: { ...params, company } })))
@@ -139,7 +134,7 @@ export default function ConsolidatePage() {
       .catch((error) => { if (active) toast.error(error.userMessage); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [financialYearFrom, financialYearTo, lookupsLoading, monthFrom, monthTo, sbClass, selectedKey]);
+  }, [periodFrom, periodTo, lookupsLoading, sbClass, selectedKey]);
 
   const allSelected = companies.length > 0 && selectedCompanies.length === companies.length;
   const setCompanySelection = (next) => { setSelectedCompanies(next); setSBClass(''); setSubCompanies([]); };
@@ -147,28 +142,30 @@ export default function ConsolidatePage() {
     ? selectedCompanies.filter((companyId) => companyId !== id)
     : [...selectedCompanies, id]);
   const cash = (value) => formatMoney(value, currency);
-  const yearRangeLabel = financialYearFrom && financialYearTo
-    ? financialYearFrom === financialYearTo ? financialYearFrom : `${financialYearFrom} to ${financialYearTo}`
-    : financialYearFrom ? `${financialYearFrom} onward`
-    : financialYearTo ? `Through ${financialYearTo}`
+  const hasPeriodFrom = Boolean(periodFrom.financialYear && periodFrom.month);
+  const hasPeriodTo = Boolean(periodTo.financialYear && periodTo.month);
+  const yearRangeLabel = hasPeriodFrom && hasPeriodTo
+    ? periodFrom.financialYear === periodTo.financialYear ? periodFrom.financialYear : `${periodFrom.financialYear} to ${periodTo.financialYear}`
+    : hasPeriodFrom ? `${periodFrom.financialYear} onward`
+    : hasPeriodTo ? `Through ${periodTo.financialYear}`
     : 'All financial years';
-  const fromYearOptions = years.filter((year) => !financialYearTo || year <= financialYearTo);
-  const toYearOptions = years.filter((year) => !financialYearFrom || year >= financialYearFrom);
-  const monthRangeLabel = monthFrom || monthTo
-    ? `${monthFrom ? months[Number(monthFrom) - 1] : 'January'} to ${monthTo ? months[Number(monthTo) - 1] : 'December'}`
+  const monthRangeLabel = hasPeriodFrom || hasPeriodTo
+    ? `${hasPeriodFrom ? months[Number(periodFrom.month) - 1] : 'Beginning'} to ${hasPeriodTo ? months[Number(periodTo.month) - 1] : 'Current'}`
     : 'All months';
   const selectedSubCompany = sbClass === 'none'
     ? 'Company-wide (no sub-company)'
     : subCompanies.find((subCompany) => subCompany._id === sbClass)?.name;
-  const updateYearFrom = (event) => {
-    const value = event.target.value;
-    setFinancialYearFrom(value);
-    if (value && financialYearTo && financialYearTo < value) setFinancialYearTo(value);
+  const comparePeriods = (left, right) => {
+    const yearDifference = Number(left.financialYear) - Number(right.financialYear);
+    return yearDifference || Number(left.month) - Number(right.month);
   };
-  const updateYearTo = (event) => {
-    const value = event.target.value;
-    setFinancialYearTo(value);
-    if (value && financialYearFrom && financialYearFrom > value) setFinancialYearFrom(value);
+  const updatePeriodFrom = (value) => {
+    setPeriodFrom(value);
+    if (hasPeriodTo && comparePeriods(value, periodTo) > 0) setPeriodTo(value);
+  };
+  const updatePeriodTo = (value) => {
+    setPeriodTo(value);
+    if (hasPeriodFrom && comparePeriods(value, periodFrom) < 0) setPeriodFrom(value);
   };
   const exportReport = async () => {
     if (!report || !selectedKey) return;
@@ -177,10 +174,8 @@ export default function ConsolidatePage() {
       const monthLabel = monthRangeLabel.toLowerCase().replaceAll(' ', '-');
       await downloadFile('/export/pnl', `consolidated-pnl-${yearLabel}-${monthLabel}.xlsx`, {
         companies: selectedKey,
-        ...(financialYearFrom ? { financialYearFrom } : {}),
-        ...(financialYearTo ? { financialYearTo } : {}),
-        ...(monthFrom ? { monthFrom } : {}),
-        ...(monthTo ? { monthTo } : {}),
+        ...(hasPeriodFrom ? { periodFromYear: periodFrom.financialYear, periodFromMonth: periodFrom.month } : {}),
+        ...(hasPeriodTo ? { periodToYear: periodTo.financialYear, periodToMonth: periodTo.month } : {}),
         ...(sbClass ? { sbClass } : {}),
         mode: 'both'
       });
@@ -207,29 +202,15 @@ export default function ConsolidatePage() {
   return <>
     <PageTitle
       title="Consolidate"
-      description="View combined ACC and ACT amounts by company, sub-company, financial year, and month range."
+      description="View combined ACC and ACT amounts by company, sub-company, and reporting period."
       action={<div className="no-print flex gap-2"><Button variant="outline" onClick={() => window.print()} disabled={!report || loading}><Printer size={15}/> Print</Button><Button variant="outline" onClick={exportPdf} disabled={!report || loading}><Download size={15}/> Download PDF</Button><Button variant="outline" onClick={exportReport} disabled={!report || loading}><Download size={15}/> Excel export</Button></div>}
     />
 
     <Panel className="no-print mb-4 p-4">
       <div className="grid gap-4">
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <Select
-            label="From year"
-            value={financialYearFrom}
-            onChange={updateYearFrom}
-            placeholder="Beginning"
-            disabled={lookupsLoading}
-            options={fromYearOptions.map((year) => ({ value: year, label: year }))}
-          />
-          <Select
-            label="To year"
-            value={financialYearTo}
-            onChange={updateYearTo}
-            placeholder="Current"
-            disabled={lookupsLoading}
-            options={toYearOptions.map((year) => ({ value: year, label: year }))}
-          />
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <ReportingPeriodPicker label="From period" financialYear={periodFrom.financialYear} month={periodFrom.month} onChange={updatePeriodFrom} placeholder="Beginning" allowClear disabled={lookupsLoading}/>
+          <ReportingPeriodPicker label="To period" financialYear={periodTo.financialYear} month={periodTo.month} onChange={updatePeriodTo} placeholder="Current" allowClear disabled={lookupsLoading}/>
           <Select
             label="Sub-company"
             value={sbClass}
@@ -240,22 +221,6 @@ export default function ConsolidatePage() {
               { value: 'none', label: 'Company-wide (no sub-company)' },
               ...subCompanies.map((subCompany) => ({ value: subCompany._id, label: subCompany.name }))
             ]}
-          />
-          <Select
-            label="From month"
-            value={monthFrom}
-            onChange={(event) => setMonthFrom(event.target.value)}
-            placeholder="January"
-            disabled={lookupsLoading}
-            options={months.map((name, index) => ({ value: String(index + 1), label: name }))}
-          />
-          <Select
-            label="To month"
-            value={monthTo}
-            onChange={(event) => setMonthTo(event.target.value)}
-            placeholder="December"
-            disabled={lookupsLoading}
-            options={months.map((name, index) => ({ value: String(index + 1), label: name }))}
           />
         </div>
         <p className="-mt-2 text-xs text-slate-400">Choose one company to filter its sub-companies. With multiple companies selected, all their sub-companies are included.</p>
