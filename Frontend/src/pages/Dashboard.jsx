@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, Building2, CircleDollarSign, Coins, RefreshCw, TrendingUp, Wallet } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, Bar, BarChart } from 'recharts';
 import { api, payload } from '../lib/api.js';
 import PageTitle from '../components/PageTitle.jsx';
 import { Loading, Panel, Select } from '../components/Ui.jsx';
+import ReportingPeriodPicker from '../components/ReportingPeriodPicker.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { formatMoney } from '../lib/format.js';
 
@@ -20,21 +21,19 @@ export default function Dashboard() {
   const { currency } = useSettings();
   const cash = (value) => formatMoney(value, currency);
   const [filters, setFilters] = useState({ company: '', financialYear: '', month: '', type: 'accrual' });
-  const [companies, setCompanies] = useState([]); const [periods, setPeriods] = useState([]);
+  const [companies, setCompanies] = useState([]);
   const [data, setData] = useState(null); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
-  useEffect(() => { Promise.all([api.get('/companies?limit=100'), api.get('/financial-periods?limit=100')]).then(([co, pe]) => { setCompanies(payload(co)); setPeriods(payload(pe)); }).catch((e) => setError(e.userMessage)); }, []);
+  useEffect(() => { api.get('/companies?limit=100').then((response) => setCompanies(payload(response))).catch((e) => setError(e.userMessage)); }, []);
   useEffect(() => { let on = true; setLoading(true); setError(''); const { type, ...query } = filters; api.get('/dashboard', { params: { ...query, type } }).then((r) => { if (on) setData(payload(r)); }).catch((e) => { if (on) setError(e.userMessage); }).finally(() => on && setLoading(false)); return () => { on = false; }; }, [filters]);
-  const yearOptions = useMemo(() => [...new Set(periods.map((p) => p.financialYear))].sort().reverse(), [periods]);
   const update = (field) => (e) => setFilters((current) => ({ ...current, [field]: e.target.value }));
   const selected = data?.totals?.[filters.type]; const net = selected?.netProfit || '0.00'; const netKind = Number(net) < 0 ? 'bad' : 'good';
   const chartData = (data?.charts || []).map((row) => ({ ...row, label: row.month, revenue: Number(row.revenue), expenses: Number(row.expenses), profit: Number(row.profit) }));
   return <>
     <PageTitle title="Dashboard" description="A clear view of your company’s financial performance." action={<button className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-blue-700" onClick={() => setFilters({ ...filters })}><RefreshCw size={15}/> Refresh</button>}/>
     {error && <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{error}</div>}
-    <Panel className="no-print mb-5 flex flex-col gap-3 p-4 lg:flex-row lg:items-end lg:justify-between"><div className="grid flex-1 grid-cols-2 gap-3 md:grid-cols-3">
+    <Panel className="no-print mb-5 flex flex-col gap-3 p-4 lg:flex-row lg:items-end lg:justify-between"><div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
       <Select label="Company" placeholder="All companies" value={filters.company} onChange={update('company')} options={companies.map((c) => ({ value: c._id, label: c.name }))}/>
-      <Select label="Financial year" placeholder="All years" value={filters.financialYear} onChange={update('financialYear')} options={yearOptions.map((v) => ({ value: v, label: v }))}/>
-      <Select label="Month" placeholder="All months" value={filters.month} onChange={update('month')} options={monthLabels.map((label, i) => ({ value: String(i + 1), label }))}/>
+      <ReportingPeriodPicker label="Reporting period" placeholder="All periods" financialYear={filters.financialYear} month={filters.month} onChange={(period) => setFilters((current) => ({ ...current, ...period }))} allowClear/>
     </div><div className="flex shrink-0 rounded-lg bg-slate-100 p-1"><button onClick={() => setFilters((f) => ({ ...f, type: 'accrual' }))} className={`rounded-md px-4 py-2 text-sm font-medium ${filters.type === 'accrual' ? 'bg-white text-ink shadow-sm' : 'text-slate-500'}`}>Accrual</button><button onClick={() => setFilters((f) => ({ ...f, type: 'actual' }))} className={`rounded-md px-4 py-2 text-sm font-medium ${filters.type === 'actual' ? 'bg-white text-ink shadow-sm' : 'text-slate-500'}`}>Actual</button></div></Panel>
     {loading && !data ? <Loading label="Loading dashboard"/> : <>
       <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
