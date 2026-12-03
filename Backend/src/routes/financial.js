@@ -73,7 +73,7 @@ async function matchFrom(query) {
 
 const pnlHandler = asyncRoute(async (req, res) => {
   const mode = req.query.mode || 'both';
-  if (!['accrual', 'actual', 'both'].includes(mode)) throw fail(400, 'Mode must be accrual, actual or both.');
+  if (!['accrual', 'actual', 'both'].includes(mode)) throw fail(400, 'Mode must be Predicted, Actual or Both.');
   const match = await matchFrom(req.query);
   const [acc, act] = await Promise.all([mode !== 'actual' ? totals(AccrualEntry, match) : null, mode !== 'accrual' ? totals(ActualEntry, match) : null]);
   const normalize = (result) => result && ({ ...result, calculated: calculate(result.totals), pnlRows: buildPnlRows(result.categories, result.totals) });
@@ -215,10 +215,12 @@ export async function getComparisonReport(query) {
   const view = String(query.view || '');
   if (!['mom', 'yoy', 'accumulated', 'variation'].includes(view)) throw fail(400, 'Choose a valid comparison report.');
 
+  const hasAccumulatedRange = view === 'accumulated' && Boolean(query.periodFromYear || query.periodFromMonth || query.periodToYear || query.periodToMonth);
+  if (hasAccumulatedRange && !financialPeriodMatch(query)) throw fail(400, 'Choose a From date and To date for the accumulated report.');
   const financialYear = String(query.financialYear || '');
-  if (!/^(?:\d{4}|\d{4}[-/]\d{2,4})$/.test(financialYear)) throw fail(400, 'Choose a valid financial year.');
+  if (!hasAccumulatedRange && !/^(?:\d{4}|\d{4}[-/]\d{2,4})$/.test(financialYear)) throw fail(400, 'Choose a valid financial year.');
   const month = Number(query.month);
-  if (!Number.isInteger(month) || month < 1 || month > 12) throw fail(400, 'Choose a month from January to December.');
+  if (!hasAccumulatedRange && (!Number.isInteger(month) || month < 1 || month > 12)) throw fail(400, 'Choose a month from January to December.');
 
   const annualComparison = view === 'yoy' && String(query.annual || '').toLowerCase() === 'true';
   const comparisonFinancialYear = String(query.comparisonFinancialYear || '');
@@ -242,7 +244,13 @@ export async function getComparisonReport(query) {
     financialYear: period.financialYear,
     ...(accumulated ? { monthTo: String(period.month) } : { month: String(period.month) })
   });
-  const currentPeriod = { financialYear, month: annualComparison ? 12 : month, accumulated: view === 'accumulated' || annualComparison, annual: annualComparison };
+  const rangePart = (year, periodMonth) => year && periodMonth ? { financialYear: year, month: Number(periodMonth) } : null;
+  const currentPeriod = hasAccumulatedRange
+    ? { accumulated: true, range: {
+      from: rangePart(query.periodFromYear, query.periodFromMonth),
+      to: rangePart(query.periodToYear, query.periodToMonth)
+    } }
+    : { financialYear, month: annualComparison ? 12 : month, accumulated: view === 'accumulated' || annualComparison, annual: annualComparison };
   let comparisonPeriod = null;
   if (view === 'mom') {
     comparisonPeriod = selectedComparisonPeriod || (month === 1
@@ -251,12 +259,23 @@ export async function getComparisonReport(query) {
   } else if (view === 'yoy') {
     comparisonPeriod = selectedComparisonPeriod || { financialYear: shiftFinancialYear(financialYear, -1), month, accumulated: false };
   } else if (view === 'accumulated') {
-    comparisonPeriod = { financialYear: shiftFinancialYear(financialYear, -1), month, accumulated: view === 'accumulated' };
+    comparisonPeriod = hasAccumulatedRange
+      ? { accumulated: true, range: {
+        from: currentPeriod.range.from && { ...currentPeriod.range.from, financialYear: shiftFinancialYear(currentPeriod.range.from.financialYear, -1) },
+        to: currentPeriod.range.to && { ...currentPeriod.range.to, financialYear: shiftFinancialYear(currentPeriod.range.to.financialYear, -1) }
+      } }
+      : { financialYear: shiftFinancialYear(financialYear, -1), month, accumulated: view === 'accumulated' };
   }
 
+  const matchRange = (range) => matchFrom({
+    company: query.company,
+    sbClass: query.sbClass,
+    ...(range.from ? { periodFromYear: range.from.financialYear, periodFromMonth: String(range.from.month) } : {}),
+    ...(range.to ? { periodToYear: range.to.financialYear, periodToMonth: String(range.to.month) } : {})
+  });
   const [currentMatch, comparisonMatch] = await Promise.all([
-    periodMatch(currentPeriod, currentPeriod.accumulated),
-    comparisonPeriod ? periodMatch(comparisonPeriod, comparisonPeriod.accumulated) : Promise.resolve(null)
+    hasAccumulatedRange ? matchRange(currentPeriod.range) : periodMatch(currentPeriod, currentPeriod.accumulated),
+    comparisonPeriod ? hasAccumulatedRange ? matchRange(comparisonPeriod.range) : periodMatch(comparisonPeriod, comparisonPeriod.accumulated) : Promise.resolve(null)
   ]);
   const resultsFor = async (match) => {
     if (!match) return null;

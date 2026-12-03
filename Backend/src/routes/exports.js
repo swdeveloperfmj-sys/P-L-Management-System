@@ -36,9 +36,9 @@ router.get('/pnl-comparison', asyncRoute(async (req, res) => {
   const report = await getComparisonReport(req.query);
   const view = report.view;
   const series = view === 'variation' ? 'both' : (req.query.series || 'both');
-  if (!['accrual', 'actual', 'both'].includes(series)) throw fail(400, 'Choose Accrual, Actual or Both for the comparison export.');
+  if (!['accrual', 'actual', 'both'].includes(series)) throw fail(400, 'Choose Predicted, Actual or Both for the comparison export.');
 
-  const typeNames = { accrual: 'ACC', actual: 'ACT' };
+  const typeNames = { accrual: 'PRED', actual: 'ACT' };
   const types = series === 'both' ? ['accrual', 'actual'] : [series];
   const currentRows = types.flatMap((type) => report.current[type].pnlRows);
   const comparisonRows = report.comparison ? types.flatMap((type) => report.comparison[type].pnlRows) : [];
@@ -66,12 +66,20 @@ router.get('/pnl-comparison', asyncRoute(async (req, res) => {
 
   const labelPeriod = (period) => {
     if (!period) return '';
+    if (period.range) {
+      const format = (part) => part ? `${monthNames[part.month - 1]} ${part.financialYear}` : '';
+      const from = format(period.range.from);
+      const to = format(period.range.to);
+      if (from && to) return `${from} to ${to}`;
+      if (from) return `${from} onward`;
+      if (to) return `Through ${to}`;
+    }
     if (period.annual) return String(period.financialYear);
     const endMonth = monthNames[period.month - 1];
     return period.accumulated ? `January to ${endMonth} ${period.financialYear}` : `${endMonth} ${period.financialYear}`;
   };
   const headers = view === 'variation'
-    ? ['Description', 'Accrual', 'Actual', 'Variation (ACT - ACC)', 'Variation %']
+    ? ['Description', 'Predicted', 'Actual', 'Variation (ACT - PRED)', 'Variation %']
     : ['Description', ...types.flatMap((type) => [
       `${typeNames[type]} ${view === 'mom' ? 'Month 1' : view === 'yoy' ? 'Year 1' : 'current'}`,
       `${typeNames[type]} ${view === 'mom' ? 'Month 2' : view === 'yoy' ? 'Year 2' : 'comparison'}`,
@@ -124,7 +132,7 @@ router.get('/pnl-comparison', asyncRoute(async (req, res) => {
   const selectedSBClass = req.query.sbClass && req.query.sbClass !== 'none' ? await SBClass.findById(req.query.sbClass).select('name').lean() : null;
   const scopeRows = [
     ['Profit and Loss Comparison Report'],
-    [`View: ${view === 'mom' ? 'Month over Month' : view === 'yoy' ? 'Year over Year' : view === 'accumulated' ? 'Accumulated' : 'Accrual vs Actual Variation'}`],
+    [`View: ${view === 'mom' ? 'Month over Month' : view === 'yoy' ? 'Year over Year' : view === 'accumulated' ? 'Accumulated' : 'Predicted vs Actual Variation'}`],
     [`Current period: ${labelPeriod(report.currentPeriod)}`],
     ...(report.comparisonPeriod ? [[`Comparison period: ${labelPeriod(report.comparisonPeriod)}`]] : []),
     ...(selectedCompany ? [[`Company: ${selectedCompany.name}`]] : []),
@@ -201,7 +209,7 @@ router.get('/pnl', asyncRoute(async (req, res) => {
     selectedSBClassName = selectedSBClass?.name || null;
   }
   const mode = req.query.mode || 'both';
-  if (!['accrual', 'actual', 'both'].includes(mode)) throw fail(400, 'Mode must be accrual, actual or both.');
+  if (!['accrual', 'actual', 'both'].includes(mode)) throw fail(400, 'Mode must be Predicted, Actual or Both.');
   const [accrual, actual] = await Promise.all([
     mode === 'actual' ? [] : AccrualEntry.find({ ...match, status: 'posted' }).populate('accountCategory').lean(),
     mode === 'accrual' ? [] : ActualEntry.find({ ...match, status: 'posted' }).populate('accountCategory').lean()
@@ -246,7 +254,7 @@ router.get('/pnl', asyncRoute(async (req, res) => {
     }
     pnlRows = filteredRows;
   }
-  const headers = ['Description', ...(mode === 'actual' ? ['ACT'] : mode === 'accrual' ? ['ACC'] : ['ACC', 'ACT'])];
+  const headers = ['Description', ...(mode === 'actual' ? ['ACT'] : mode === 'accrual' ? ['PRED'] : ['PRED', 'ACT'])];
   const valueFor = (summary, key) => summary?.rows.find((row) => row.key === key)?.amount ?? '';
   const rows = pnlRows.map((row) => {
     const values = summaries.map((summary) => {
@@ -314,10 +322,11 @@ router.get('/:kind', asyncRoute(async (req, res) => {
   const rows = await Model.find(query).populate(kind === 'sb-classes' ? 'company' : kind === 'accounts' ? 'company category' : ['accruals', 'actuals'].includes(kind) ? 'company sbClass accountCategory' : '').lean();
   const normalized = rows.map((r) => ({ ...r, id: r._id.toString(), amount: r.amount == null ? '' : Number(r.amount?.toString?.() || r.amount), company: r.company?.name || r.company || '', sbClass: r.sbClass?.name || r.sbClass || '', accountCategory: r.accountCategory?.name || r.accountCategory || '', category: r.category?.name || r.category || '', account: r.account?.description || r.account || '', companyCode: r.company?.code || '', sbClassCode: r.sbClass?.code || '', categoryCode: r.category?.code || r.accountCategory?.code || '', accountCategoryName: r.accountCategory?.name || '' }));
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(normalized), kind.slice(0, 31));
+  const exportName = kind === 'accruals' ? 'Predicted' : kind;
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(normalized), exportName.slice(0, 31));
   const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.setHeader('Content-Disposition', `attachment; filename="${kind}-export.xlsx"`);
+  res.setHeader('Content-Disposition', `attachment; filename="${exportName.toLowerCase()}-export.xlsx"`);
   return res.send(buffer);
 }));
 export default router;
