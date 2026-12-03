@@ -1,16 +1,25 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, downloadFile, payload } from '../lib/api.js';
 import PageTitle from '../components/PageTitle.jsx';
 import { Button, Panel, Select } from '../components/Ui.jsx';
 import CalendarDatePicker from '../components/CalendarDatePicker.jsx';
+import ReportingPeriodPicker from '../components/ReportingPeriodPicker.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { formatMoney } from '../lib/format.js';
 import { monthEndDate, monthStartDate, periodRangeParams } from '../lib/period-range.js';
 
 const types = ['accrual', 'actual'];
+const typeLabels = { accrual: 'ACC', actual: 'ACT' };
+const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const genericBucketCodes = new Set(['REV', 'COS', 'OPEX', 'OINC', 'OEXP']);
+const reportViews = [
+  { value: 'summary', label: 'Summary' },
+  { value: 'mom', label: 'MoM' },
+  { value: 'yoy', label: 'YoY' },
+  { value: 'accumulated', label: 'Accumulated' }
+];
 
 function dateValue(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -58,28 +67,47 @@ function rangeForPreset(preset, now = new Date()) {
 }
 
 const dateRangeOptions = [
-  { value: 'custom', label: 'Custom range' },
-  { value: 'today', label: 'Today' },
-  { value: 'yesterday', label: 'Yesterday' },
-  { value: 'last-7-days', label: 'Last 7 days' },
-  { value: 'last-30-days', label: 'Last 30 days' },
-  { value: 'this-week', label: 'This week (Mon-Sun)' },
-  { value: 'this-week-to-date', label: 'This week-to-date' },
-  { value: 'last-week', label: 'Last week' },
-  { value: 'last-week-to-date', label: 'Last week-to-date' },
-  { value: 'this-month', label: 'This month' },
-  { value: 'this-month-to-date', label: 'This month-to-date' },
-  { value: 'last-month', label: 'Last month' },
-  { value: 'last-month-to-date', label: 'Last month-to-date' },
-  { value: 'this-quarter', label: 'This quarter' },
-  { value: 'this-quarter-to-date', label: 'This quarter-to-date' },
-  { value: 'last-quarter', label: 'Last quarter' },
-  { value: 'last-quarter-to-date', label: 'Last quarter-to-date' },
-  { value: 'this-year', label: 'This year' },
-  { value: 'this-year-to-date', label: 'This year-to-date' },
-  { value: 'last-year', label: 'Last year' },
-  { value: 'last-year-to-date', label: 'Last year-to-date' }
+  { value: 'custom', label: 'Custom range' }, { value: 'today', label: 'Today' }, { value: 'yesterday', label: 'Yesterday' },
+  { value: 'last-7-days', label: 'Last 7 days' }, { value: 'last-30-days', label: 'Last 30 days' },
+  { value: 'this-week', label: 'This week (Mon-Sun)' }, { value: 'this-week-to-date', label: 'This week-to-date' },
+  { value: 'last-week', label: 'Last week' }, { value: 'last-week-to-date', label: 'Last week-to-date' },
+  { value: 'this-month', label: 'This month' }, { value: 'this-month-to-date', label: 'This month-to-date' },
+  { value: 'last-month', label: 'Last month' }, { value: 'last-month-to-date', label: 'Last month-to-date' },
+  { value: 'this-quarter', label: 'This quarter' }, { value: 'this-quarter-to-date', label: 'This quarter-to-date' },
+  { value: 'last-quarter', label: 'Last quarter' }, { value: 'last-quarter-to-date', label: 'Last quarter-to-date' },
+  { value: 'this-year', label: 'This year' }, { value: 'this-year-to-date', label: 'This year-to-date' },
+  { value: 'last-year', label: 'Last year' }, { value: 'last-year-to-date', label: 'Last year-to-date' }
 ];
+
+function centsOf(value) {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(value ?? '0').trim());
+  if (!match) return 0n;
+  const amount = BigInt(match[2]) * 100n + BigInt(((match[3] || '') + '00').slice(0, 2));
+  return match[1] ? -amount : amount;
+}
+
+function moneyOf(cents) {
+  const sign = cents < 0n ? '-' : '';
+  const value = cents < 0n ? -cents : cents;
+  return `${sign}${value / 100n}.${String(value % 100n).padStart(2, '0')}`;
+}
+
+function shiftFinancialYear(financialYear, offset) {
+  const range = /^(\d{4})([-/])(\d{2,4})$/.exec(String(financialYear));
+  if (!range) return String(Number(financialYear) + offset).padStart(4, '0');
+  const start = String(Number(range[1]) + offset).padStart(4, '0');
+  const end = range[3].length === 2
+    ? String((Number(range[3]) + offset + 100) % 100).padStart(2, '0')
+    : String(Number(range[3]) + offset).padStart(4, '0');
+  return `${start}${range[2]}${end}`;
+}
+
+function previousMonth(period) {
+  const month = Number(period.month);
+  return month === 1
+    ? { financialYear: shiftFinancialYear(period.financialYear, -1), month: '12' }
+    : { ...period, month: String(month - 1) };
+}
 
 function PnlItemPicker({ items, value, onChange }) {
   const [search, setSearch] = useState('');
@@ -103,13 +131,26 @@ function PnlItemPicker({ items, value, onChange }) {
   </div>;
 }
 
+function periodLabel(period) {
+  if (!period) return '';
+  if (period.annual) return String(period.financialYear);
+  const month = monthNames[Number(period.month) - 1];
+  return period.accumulated ? `January to ${month} ${period.financialYear}` : `${month} ${period.financialYear}`;
+}
+
 export default function ReportsPage() {
   const { currency } = useSettings();
   const cash = (value) => formatMoney(value, currency);
+  const now = new Date();
+  const [view, setView] = useState('summary');
+  const [series, setSeries] = useState('both');
   const [filters, setFilters] = useState({ company: '', sbClass: '' });
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [dateRangePreset, setDateRangePreset] = useState('all');
+  const [periodOne, setPeriodOne] = useState({ financialYear: String(now.getFullYear()), month: String(now.getMonth() + 1) });
+  const [periodTwo, setPeriodTwo] = useState(() => previousMonth({ financialYear: String(now.getFullYear()), month: String(now.getMonth() + 1) }));
+  const [financialYears, setFinancialYears] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [subCompanies, setSubCompanies] = useState([]);
   const [pnlItems, setPnlItems] = useState([]);
@@ -124,6 +165,9 @@ export default function ReportsPage() {
         setCompanies(payload(companyResponse));
         setPnlItems(payload(categoriesResponse).filter((item) => !genericBucketCodes.has(String(item.code || '').toUpperCase())));
       })
+      .catch((error) => toast.error(error.userMessage));
+    api.get('/reports/financial-years')
+      .then((response) => setFinancialYears(payload(response)))
       .catch((error) => toast.error(error.userMessage));
   }, []);
 
@@ -140,18 +184,33 @@ export default function ReportsPage() {
 
   const query = useMemo(() => ({
     ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value)),
-    ...periodRangeParams(dateFrom, dateTo)
-  }), [filters, dateFrom, dateTo]);
+    ...(view === 'summary' ? periodRangeParams(dateFrom, dateTo) : view === 'yoy' ? {
+      financialYear: periodOne.financialYear,
+      month: '12',
+      annual: 'true',
+      comparisonFinancialYear: periodTwo.financialYear
+    } : view === 'mom' ? {
+      ...periodOne,
+      ...{
+        comparisonFinancialYear: periodTwo.financialYear,
+        comparisonMonth: periodTwo.month
+      }
+    } : periodOne)
+  }), [filters, view, dateFrom, dateTo, periodOne, periodTwo]);
+
   useEffect(() => {
+    if (view !== 'summary' && (!periodOne.financialYear || (view !== 'yoy' && !periodOne.month) || (view === 'mom' && (!periodTwo.financialYear || !periodTwo.month)) || (view === 'yoy' && !periodTwo.financialYear))) return undefined;
     let active = true;
     setReport(null);
     setLoading(true);
-    api.get('/reports', { params: query })
+    const path = view === 'summary' ? '/reports' : '/reports/comparison';
+    const params = view === 'summary' ? query : { ...query, view };
+    api.get(path, { params })
       .then((response) => { if (active) setReport(payload(response)); })
       .catch((error) => { if (active) toast.error(error.userMessage); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [query]);
+  }, [query, view]);
 
   const update = (field) => (event) => {
     const value = event.target.value;
@@ -170,26 +229,55 @@ export default function ReportsPage() {
   };
   const updateDateRangePreset = (event) => {
     const preset = event.target.value;
-    if (!preset) {
-      setDateRangePreset('all');
-      setDateFrom('');
-      setDateTo('');
-      return;
-    }
+    if (!preset) { setDateRangePreset('all'); setDateFrom(''); setDateTo(''); return; }
     setDateRangePreset(preset);
     if (preset === 'custom') return;
     const range = rangeForPreset(preset);
     if (range) { setDateFrom(range[0]); setDateTo(range[1]); }
   };
+  const changeView = (nextView) => {
+    if (nextView === view) return;
+    let latestPeriod = view === 'mom' || view === 'yoy' ? periodTwo : periodOne;
+    if (nextView !== 'summary' && view === 'summary') {
+      const periodDate = dateTo || dateFrom;
+      const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(periodDate || '');
+      if (match) latestPeriod = { financialYear: match[1], month: String(Number(match[2])) };
+    }
+    if (nextView === 'summary') setPeriodOne(latestPeriod);
+    else if (nextView === 'mom') {
+      setPeriodOne(previousMonth(latestPeriod));
+      setPeriodTwo(latestPeriod);
+    } else if (nextView === 'yoy') {
+      setPeriodOne({ ...latestPeriod, financialYear: shiftFinancialYear(latestPeriod.financialYear, -1) });
+      setPeriodTwo(latestPeriod);
+    } else if (nextView === 'accumulated') setPeriodOne(latestPeriod);
+    setView(nextView);
+  };
   const exportReport = async () => {
-    try { await downloadFile('/export/pnl', 'pnl-report.xlsx', { ...query, mode: 'both', ...(selectedPnlItems.length ? { accountCategories: selectedPnlItems.join(',') } : {}) }); }
-    catch (error) { toast.error(error.userMessage); }
+    try {
+      const accountCategories = selectedPnlItems.length ? { accountCategories: selectedPnlItems.join(',') } : {};
+      if (view === 'summary') await downloadFile('/export/pnl', 'pnl-report.xlsx', { ...query, mode: 'both', ...accountCategories });
+      else {
+        const firstLabel = `${periodOne.financialYear}-${periodOne.month}`.replace(/[^a-zA-Z0-9_-]/g, '-');
+        const secondLabel = `${periodTwo.financialYear}-${periodTwo.month}`.replace(/[^a-zA-Z0-9_-]/g, '-');
+        const filename = view === 'mom' || view === 'yoy'
+          ? view === 'yoy'
+            ? `pnl-yoy-${periodOne.financialYear}-vs-${periodTwo.financialYear}.xlsx`
+            : `pnl-mom-${firstLabel}-vs-${secondLabel}.xlsx`
+          : `pnl-${view}-${firstLabel}.xlsx`;
+        await downloadFile('/export/pnl-comparison', filename, { ...query, view, series, ...accountCategories });
+      }
+    } catch (error) { toast.error(error.userMessage); }
   };
 
-  const rowsByType = Object.fromEntries(types.map((type) => [type, new Map((report?.[type]?.pnlRows || []).map((row) => [row.key, row]))]));
+  const currentData = view === 'summary' ? report : report?.current;
+  const comparisonData = view === 'summary' ? null : report?.comparison;
+  const rowsFor = (data, type) => new Map((data?.[type]?.pnlRows || []).map((row) => [row.key, row]));
+  const currentRowsByType = Object.fromEntries(types.map((type) => [type, rowsFor(currentData, type)]));
+  const comparisonRowsByType = Object.fromEntries(types.map((type) => [type, rowsFor(comparisonData, type)]));
   const statementRows = [];
   const seenRows = new Set();
-  for (const type of types) for (const row of report?.[type]?.pnlRows || []) {
+  for (const type of types) for (const row of [...(currentData?.[type]?.pnlRows || []), ...(comparisonData?.[type]?.pnlRows || [])]) {
     if (!seenRows.has(row.key)) { statementRows.push(row); seenRows.add(row.key); }
   }
   let visibleRows = statementRows;
@@ -207,32 +295,97 @@ export default function ReportsPage() {
     visibleRows = matchedRows;
   }
 
+  const manualComparison = view === 'mom' || view === 'yoy';
+  const reportDescription = view === 'mom' ? 'Compare any two selected months. Variation is Month 2 minus Month 1.'
+    : view === 'yoy' ? 'Compare the full-year totals for two selected financial years. Variation is Year 2 minus Year 1.'
+      : view === 'accumulated' ? 'Compare the financial-year total to date with the same period last year.'
+          : 'Detailed P&L lines, subtotals and percentages. Accrued and Actual amounts are shown separately.';
+  const comparisonLabels = report ? {
+    current: periodLabel(report.currentPeriod),
+    previous: periodLabel(report.comparisonPeriod)
+  } : { current: '', previous: '' };
+  const selectedTypes = view === 'summary' || series === 'both' ? types : [series];
+  const comparisonColCount = view === 'summary' ? types.length : selectedTypes.length * 3;
+  const amountFor = (map, key) => map.get(key)?.amount || '0.00';
+  const yearOptions = [...new Set([...financialYears, periodOne.financialYear, periodTwo.financialYear].filter(Boolean))]
+    .sort((left, right) => right.localeCompare(left, undefined, { numeric: true }))
+    .map((year) => ({ value: year, label: year }));
+  const signedVariation = (value, percentageRow) => {
+    if (percentageRow) return (value > 0n ? '+' : '') + moneyOf(value) + ' pp';
+    return (value > 0n ? '+' : '') + cash(moneyOf(value));
+  };
   return <>
-    <PageTitle title="Reports" description="Review and export the detailed P&L statement by company, sub-company, P&L item and period." action={<Button variant="outline" onClick={exportReport}><Download size={15}/> Export report</Button>}/>
+    <PageTitle title="Reports" description="Review monthly, comparative and Accrual vs Actual P&L reports." action={<Button variant="outline" onClick={exportReport}><Download size={15}/> Export report</Button>}/>
+
+    <div role="tablist" aria-label="Report view" className="mb-4 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 shadow-panel">
+      {reportViews.map((tab) => <button key={tab.value} type="button" role="tab" aria-selected={view === tab.value} onClick={() => changeView(tab.value)} className={`shrink-0 rounded-lg px-4 py-2 text-sm font-medium transition ${view === tab.value ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-800'}`}>{tab.label}</button>)}
+    </div>
+
     <Panel className="mb-4 p-4"><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
       <Select label="Company" value={filters.company} onChange={update('company')} placeholder="All companies" options={companies.map((company) => ({ value: company._id, label: company.name }))}/>
       <Select label="Sub-company" value={filters.sbClass} onChange={update('sbClass')} placeholder="All sub-companies" disabled={!filters.company || subCompaniesLoading} options={[{ value: 'none', label: 'Company-wide (no sub-company)' }, ...subCompanies.map((subCompany) => ({ value: subCompany._id, label: subCompany.name }))]}/>
-      <Select label="Date range" value={dateRangePreset === 'all' ? '' : dateRangePreset} onChange={updateDateRangePreset} placeholder="All periods" options={dateRangeOptions}/>
-      <CalendarDatePicker label="From date" value={dateFrom} onChange={updateDate('from')} placeholder="Beginning" allowClear/>
-      <CalendarDatePicker label="To date" value={dateTo} onChange={updateDate('to')} placeholder="Current" allowClear/>
+      {view === 'summary' ? <>
+        <Select label="Date range" value={dateRangePreset === 'all' ? '' : dateRangePreset} onChange={updateDateRangePreset} placeholder="All periods" options={dateRangeOptions}/>
+        <CalendarDatePicker label="From date" value={dateFrom} onChange={updateDate('from')} placeholder="Beginning" allowClear/>
+        <CalendarDatePicker label="To date" value={dateTo} onChange={updateDate('to')} placeholder="Current" allowClear/>
+      </> : view === 'mom' ? <>
+        <ReportingPeriodPicker label="Month 1" financialYear={periodOne.financialYear} month={periodOne.month} onChange={setPeriodOne}/>
+        <ReportingPeriodPicker label="Month 2" financialYear={periodTwo.financialYear} month={periodTwo.month} onChange={setPeriodTwo}/>
+      </> : view === 'yoy' ? <>
+        <Select label="Year 1" value={periodOne.financialYear} onChange={(event) => setPeriodOne((current) => ({ ...current, financialYear: event.target.value }))} options={yearOptions}/>
+        <Select label="Year 2" value={periodTwo.financialYear} onChange={(event) => setPeriodTwo((current) => ({ ...current, financialYear: event.target.value }))} options={yearOptions}/>
+      </> : <ReportingPeriodPicker label="Period ending" financialYear={periodOne.financialYear} month={periodOne.month} onChange={setPeriodOne}/>}
       <PnlItemPicker items={pnlItems} value={selectedPnlItems} onChange={setSelectedPnlItems}/>
-    </div><p className="mt-2 text-xs text-slate-400">Date ranges filter whole months. Day-level filtering is unavailable because financial records are stored by month.</p></Panel>
+    </div>
+      {view === 'summary'
+        ? <p className="mt-2 text-xs text-slate-400">Date ranges filter whole months. Day-level filtering is unavailable because financial records are stored by month.</p>
+        : <p className="mt-2 text-xs text-slate-400">{reportDescription} {manualComparison ? (view === 'yoy' ? "Selected years: " + periodOne.financialYear + " and " + periodTwo.financialYear + ". Positive variations are green; negative variations are red." : "Selected: " + periodLabel(periodOne) + " and " + periodLabel(periodTwo) + ". Positive variations are green; negative variations are red.") : "Period: " + (comparisonLabels.current || periodLabel({ ...periodOne, accumulated: true })) + (comparisonLabels.previous ? " Compared with " + comparisonLabels.previous : "")}</p>}
+    </Panel>
 
-    <Panel className="overflow-hidden"><div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-semibold text-ink">Financial summary</h2><p className="mt-1 text-xs text-slate-400">Detailed P&L lines, subtotals and percentages. Accrued and Actual amounts are shown separately.</p></div>
-      {loading ? <div className="py-16 text-center text-sm text-slate-400">Loading report…</div> : !visibleRows.length ? <div className="py-12 text-center text-sm text-slate-400">No P&amp;L items match this filter and period.</div> : <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="w-[55%] px-5 py-3 text-left">P&amp;L details</th><th className="px-5 py-3 text-right">Accrued ({currency})</th><th className="px-5 py-3 text-right">Actual ({currency})</th></tr></thead><tbody>{visibleRows.map((row) => {
-        if (row.kind === 'section') return <tr key={row.key} className="border-t border-slate-200 bg-slate-50"><td colSpan={3} className="px-5 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-500">{row.label}</td></tr>;
-        const isStrong = ['net-income', 'gross-profit', 'operating-profit', 'profit-after-finance'].includes(row.key);
-        const isTotal = row.kind === 'total' || isStrong;
-        return <tr key={row.key} className={`${isTotal ? 'border-t border-slate-200' : 'border-t border-slate-100'} ${isStrong ? 'bg-blue-50/70' : 'hover:bg-slate-50/60'}`}>
-          <td className={`px-5 py-2.5 ${isStrong ? 'font-semibold text-ink' : isTotal ? 'font-semibold text-slate-700' : 'text-slate-600'}`}>{row.label}</td>
-          {types.map((type) => {
-            const value = rowsByType[type].get(row.key)?.amount || '0.00';
-            return <td key={type} className={`px-5 py-2.5 text-right tabular-nums ${isTotal ? 'font-semibold' : 'text-slate-600'} ${isStrong && Number(value) < 0 ? 'text-rose-600' : isStrong ? 'text-emerald-700' : ''}`}>
-              {row.kind === 'percentage' ? `${value}%` : cash(value)}
-            </td>;
-          })}
-        </tr>;
-      })}</tbody></table></div>}
+    {view !== 'summary' && <div className="mb-4 flex flex-wrap items-center gap-2">
+      <span className="text-xs font-medium uppercase tracking-wide text-slate-400">Show series</span>
+      {['both', 'accrual', 'actual'].map((item) => <button key={item} type="button" onClick={() => setSeries(item)} aria-pressed={series === item} className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${series === item ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'}`}>{item === 'both' ? 'ACC + ACT' : typeLabels[item]}</button>)}
+    </div>}
+
+    <Panel className="overflow-hidden">
+      <div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-semibold text-ink">{view === 'summary' ? 'Financial summary' : view === 'mom' ? 'Month over Month' : view === 'yoy' ? 'Year over Year' : 'Accumulated comparison'}</h2><p className="mt-1 text-xs text-slate-400">{reportDescription}</p></div>
+      {loading ? <div className="py-16 text-center text-sm text-slate-400">Loading report…</div>
+        : !visibleRows.length ? <div className="py-12 text-center text-sm text-slate-400">No P&amp;L items match this filter and period.</div>
+          : <div className="overflow-x-auto"><table className={view === 'summary' ? 'w-full min-w-[680px] text-sm' : 'w-full min-w-[900px] text-sm'}>
+            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>
+              <th className="w-[36%] px-5 py-3 text-left">P&amp;L details</th>
+              {view === 'summary' ? <><th className="px-5 py-3 text-right">Accrued ({currency})</th><th className="px-5 py-3 text-right">Actual ({currency})</th></> : selectedTypes.flatMap((type) => [
+                <th key={type + '-first'} className="px-5 py-3 text-right">{typeLabels[type]} {manualComparison ? (view === 'yoy' ? 'Year 1' : 'Month 1') : 'Current'}<br/><span className="font-normal normal-case">{comparisonLabels.current}</span></th>,
+                <th key={type + '-second'} className="px-5 py-3 text-right">{typeLabels[type]} {manualComparison ? (view === 'yoy' ? 'Year 2' : 'Month 2') : 'Comparison'}<br/><span className="font-normal normal-case">{comparisonLabels.previous}</span></th>,
+                <th key={type + '-variation'} className="px-5 py-3 text-right">{typeLabels[type]} Variation<br/><span className="font-normal normal-case">{manualComparison ? (view === 'yoy' ? 'Year 2 minus Year 1' : 'Month 2 minus Month 1') : 'Current minus Comparison'}</span></th>
+              ])}
+            </tr></thead>
+            <tbody>{visibleRows.map((row) => {
+              if (row.kind === 'section') return <tr key={row.key} className="border-t border-slate-200 bg-slate-50"><td colSpan={comparisonColCount + 1} className="px-5 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-500">{row.label}</td></tr>;
+              const isStrong = ['net-income', 'gross-profit', 'operating-profit', 'profit-after-finance'].includes(row.key);
+              const isTotal = row.kind === 'total' || isStrong;
+              const cellClass = `${isTotal ? 'font-semibold' : 'text-slate-600'} ${isStrong ? 'bg-blue-50/70' : ''}`;
+              const currentValue = (type) => amountFor(currentRowsByType[type], row.key);
+              const previousValue = (type) => amountFor(comparisonRowsByType[type], row.key);
+              return <tr key={row.key} className={`${isTotal ? 'border-t border-slate-200' : 'border-t border-slate-100'} ${isStrong ? 'bg-blue-50/70' : 'hover:bg-slate-50/60'}`}>
+                <td className={`px-5 py-2.5 ${isStrong ? 'font-semibold text-ink' : isTotal ? 'font-semibold text-slate-700' : 'text-slate-600'}`}>{row.label}</td>
+                {view === 'summary' && types.map((type) => <td key={type} className={`px-5 py-2.5 text-right tabular-nums ${cellClass}`}>{row.kind === 'percentage' ? `${currentValue(type)}%` : cash(currentValue(type))}</td>)}
+                {view !== 'summary' && selectedTypes.map((type) => {
+                  const first = currentValue(type);
+                  const second = previousValue(type);
+                  const variation = manualComparison
+                    ? centsOf(second) - centsOf(first)
+                    : centsOf(first) - centsOf(second);
+                  const variationColor = variation > 0n ? 'text-emerald-700' : variation < 0n ? 'text-rose-700' : 'text-slate-500';
+                  return <Fragment key={type}>
+                    <td key={type + '-first'} className={'px-5 py-2.5 text-right tabular-nums ' + cellClass}>{row.kind === 'percentage' ? first + '%' : cash(first)}</td>
+                    <td key={type + '-second'} className={'px-5 py-2.5 text-right tabular-nums ' + cellClass}>{row.kind === 'percentage' ? second + '%' : cash(second)}</td>
+                    <td key={type + '-variation'} className={'px-5 py-2.5 text-right tabular-nums font-semibold ' + variationColor}>{signedVariation(variation, row.kind === 'percentage')}</td>
+                  </Fragment>;
+                })}
+              </tr>;
+            })}</tbody>
+          </table></div>}
     </Panel>
   </>;
 }

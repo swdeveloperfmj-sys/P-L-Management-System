@@ -200,6 +200,85 @@ const reportsHandler = asyncRoute(async (req, res) => {
   const normalize = (result) => ({ ...result, calculated: calculate(result.totals), pnlRows: buildPnlRows(result.categories, result.totals) });
   return ok(res, { accrual: normalize(accrual), actual: normalize(actual) });
 });
+
+function shiftFinancialYear(financialYear, offset) {
+  const range = /^(\d{4})([-/])(\d{2,4})$/.exec(financialYear);
+  if (!range) return String(Number(financialYear) + offset).padStart(4, '0');
+  const start = String(Number(range[1]) + offset).padStart(4, '0');
+  const end = range[3].length === 2
+    ? String((Number(range[3]) + offset + 100) % 100).padStart(2, '0')
+    : String(Number(range[3]) + offset).padStart(4, '0');
+  return `${start}${range[2]}${end}`;
+}
+
+export async function getComparisonReport(query) {
+  const view = String(query.view || '');
+  if (!['mom', 'yoy', 'accumulated', 'variation'].includes(view)) throw fail(400, 'Choose a valid comparison report.');
+
+  const financialYear = String(query.financialYear || '');
+  if (!/^(?:\d{4}|\d{4}[-/]\d{2,4})$/.test(financialYear)) throw fail(400, 'Choose a valid financial year.');
+  const month = Number(query.month);
+  if (!Number.isInteger(month) || month < 1 || month > 12) throw fail(400, 'Choose a month from January to December.');
+
+  const annualComparison = view === 'yoy' && String(query.annual || '').toLowerCase() === 'true';
+  const comparisonFinancialYear = String(query.comparisonFinancialYear || '');
+  const comparisonMonthValue = String(query.comparisonMonth || '');
+  if (annualComparison && !comparisonFinancialYear) throw fail(400, 'Choose both years for the comparison.');
+  if (!annualComparison && Boolean(comparisonFinancialYear) !== Boolean(comparisonMonthValue)) throw fail(400, 'Choose both months for the comparison.');
+  let selectedComparisonPeriod = null;
+  if (annualComparison) {
+    if (!/^(?:\d{4}|\d{4}[-/]\d{2,4})$/.test(comparisonFinancialYear)) throw fail(400, 'Choose a valid comparison financial year.');
+    selectedComparisonPeriod = { financialYear: comparisonFinancialYear, month: 12, accumulated: true, annual: true };
+  } else if (comparisonFinancialYear && comparisonMonthValue) {
+    if (!/^(?:\d{4}|\d{4}[-/]\d{2,4})$/.test(comparisonFinancialYear)) throw fail(400, 'Choose a valid comparison financial year.');
+    const comparisonMonth = Number(comparisonMonthValue);
+    if (!Number.isInteger(comparisonMonth) || comparisonMonth < 1 || comparisonMonth > 12) throw fail(400, 'Choose a comparison month from January to December.');
+    selectedComparisonPeriod = { financialYear: comparisonFinancialYear, month: comparisonMonth, accumulated: false };
+  }
+
+  const periodMatch = (period, accumulated = false) => matchFrom({
+    company: query.company,
+    sbClass: query.sbClass,
+    financialYear: period.financialYear,
+    ...(accumulated ? { monthTo: String(period.month) } : { month: String(period.month) })
+  });
+  const currentPeriod = { financialYear, month: annualComparison ? 12 : month, accumulated: view === 'accumulated' || annualComparison, annual: annualComparison };
+  let comparisonPeriod = null;
+  if (view === 'mom') {
+    comparisonPeriod = selectedComparisonPeriod || (month === 1
+      ? { financialYear: shiftFinancialYear(financialYear, -1), month: 12, accumulated: false }
+      : { financialYear, month: month - 1, accumulated: false });
+  } else if (view === 'yoy') {
+    comparisonPeriod = selectedComparisonPeriod || { financialYear: shiftFinancialYear(financialYear, -1), month, accumulated: false };
+  } else if (view === 'accumulated') {
+    comparisonPeriod = { financialYear: shiftFinancialYear(financialYear, -1), month, accumulated: view === 'accumulated' };
+  }
+
+  const [currentMatch, comparisonMatch] = await Promise.all([
+    periodMatch(currentPeriod, currentPeriod.accumulated),
+    comparisonPeriod ? periodMatch(comparisonPeriod, comparisonPeriod.accumulated) : Promise.resolve(null)
+  ]);
+  const resultsFor = async (match) => {
+    if (!match) return null;
+    const [accrual, actual] = await Promise.all([totals(AccrualEntry, match), totals(ActualEntry, match)]);
+    const normalize = (result) => ({ ...result, calculated: calculate(result.totals), pnlRows: buildPnlRows(result.categories, result.totals) });
+    return { accrual: normalize(accrual), actual: normalize(actual) };
+  };
+  const [current, comparison] = await Promise.all([resultsFor(currentMatch), resultsFor(comparisonMatch)]);
+  return { view, currentPeriod, comparisonPeriod, current, comparison };
+}
+
+reportsRouter.get('/financial-years', asyncRoute(async (_req, res) => {
+  const [accrualYears, actualYears, configuredYears] = await Promise.all([
+    AccrualEntry.distinct('financialYear', { status: 'posted' }),
+    ActualEntry.distinct('financialYear', { status: 'posted' }),
+    FinancialPeriod.distinct('financialYear')
+  ]);
+  const financialYears = [...new Set([...accrualYears, ...actualYears, ...configuredYears].map(String))]
+    .sort((left, right) => right.localeCompare(left, undefined, { numeric: true }));
+  return ok(res, financialYears);
+}));
+reportsRouter.get('/comparison', asyncRoute(async (req, res) => ok(res, await getComparisonReport(req.query))));
 reportsRouter.get('/', reportsHandler);
 reportsRouter.get('/reports', reportsHandler);
 
