@@ -6,6 +6,8 @@ import PageTitle from '../components/PageTitle.jsx';
 import { Button, Panel, Select } from '../components/Ui.jsx';
 import CalendarDatePicker from '../components/CalendarDatePicker.jsx';
 import ReportingPeriodPicker from '../components/ReportingPeriodPicker.jsx';
+import ReportingMonthPicker from '../components/ReportingMonthPicker.jsx';
+import ReportingYearPicker from '../components/ReportingYearPicker.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 import { formatMoney } from '../lib/format.js';
 import { monthEndDate, monthStartDate, periodRangeParams } from '../lib/period-range.js';
@@ -150,7 +152,6 @@ export default function ReportsPage() {
   const [dateRangePreset, setDateRangePreset] = useState('all');
   const [periodOne, setPeriodOne] = useState({ financialYear: String(now.getFullYear()), month: String(now.getMonth() + 1) });
   const [periodTwo, setPeriodTwo] = useState(() => previousMonth({ financialYear: String(now.getFullYear()), month: String(now.getMonth() + 1) }));
-  const [financialYears, setFinancialYears] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [subCompanies, setSubCompanies] = useState([]);
   const [pnlItems, setPnlItems] = useState([]);
@@ -165,9 +166,6 @@ export default function ReportsPage() {
         setCompanies(payload(companyResponse));
         setPnlItems(payload(categoriesResponse).filter((item) => !genericBucketCodes.has(String(item.code || '').toUpperCase())));
       })
-      .catch((error) => toast.error(error.userMessage));
-    api.get('/reports/financial-years')
-      .then((response) => setFinancialYears(payload(response)))
       .catch((error) => toast.error(error.userMessage));
   }, []);
 
@@ -307,9 +305,6 @@ export default function ReportsPage() {
   const selectedTypes = view === 'summary' || series === 'both' ? types : [series];
   const comparisonColCount = view === 'summary' ? types.length : selectedTypes.length * 3;
   const amountFor = (map, key) => map.get(key)?.amount || '0.00';
-  const yearOptions = [...new Set([...financialYears, periodOne.financialYear, periodTwo.financialYear].filter(Boolean))]
-    .sort((left, right) => right.localeCompare(left, undefined, { numeric: true }))
-    .map((year) => ({ value: year, label: year }));
   const signedVariation = (value, percentageRow) => {
     if (percentageRow) return (value > 0n ? '+' : '') + moneyOf(value) + ' pp';
     return (value > 0n ? '+' : '') + cash(moneyOf(value));
@@ -329,11 +324,11 @@ export default function ReportsPage() {
         <CalendarDatePicker label="From date" value={dateFrom} onChange={updateDate('from')} placeholder="Beginning" allowClear/>
         <CalendarDatePicker label="To date" value={dateTo} onChange={updateDate('to')} placeholder="Current" allowClear/>
       </> : view === 'mom' ? <>
-        <ReportingPeriodPicker label="Month 1" financialYear={periodOne.financialYear} month={periodOne.month} onChange={setPeriodOne}/>
-        <ReportingPeriodPicker label="Month 2" financialYear={periodTwo.financialYear} month={periodTwo.month} onChange={setPeriodTwo}/>
+        <ReportingMonthPicker label="Month 1" financialYear={periodOne.financialYear} month={periodOne.month} onChange={setPeriodOne}/>
+        <ReportingMonthPicker label="Month 2" financialYear={periodTwo.financialYear} month={periodTwo.month} onChange={setPeriodTwo}/>
       </> : view === 'yoy' ? <>
-        <Select label="Year 1" value={periodOne.financialYear} onChange={(event) => setPeriodOne((current) => ({ ...current, financialYear: event.target.value }))} options={yearOptions}/>
-        <Select label="Year 2" value={periodTwo.financialYear} onChange={(event) => setPeriodTwo((current) => ({ ...current, financialYear: event.target.value }))} options={yearOptions}/>
+        <ReportingYearPicker label="Year 1" value={periodOne.financialYear} onChange={(financialYear) => setPeriodOne((current) => ({ ...current, financialYear }))}/>
+        <ReportingYearPicker label="Year 2" value={periodTwo.financialYear} onChange={(financialYear) => setPeriodTwo((current) => ({ ...current, financialYear }))}/>
       </> : <ReportingPeriodPicker label="Period ending" financialYear={periodOne.financialYear} month={periodOne.month} onChange={setPeriodOne}/>}
       <PnlItemPicker items={pnlItems} value={selectedPnlItems} onChange={setSelectedPnlItems}/>
     </div>
