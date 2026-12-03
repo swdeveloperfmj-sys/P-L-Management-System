@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Download, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, downloadFile, payload } from '../lib/api.js';
@@ -307,6 +308,17 @@ export default function ReportsPage() {
     if (percentageRow) return (value > 0n ? '+' : '') + moneyOf(value) + ' pp';
     return (value > 0n ? '+' : '') + cash(moneyOf(value));
   };
+  const chartMetrics = [
+    { key: 'net-income', label: 'Net sales' },
+    { key: 'gross-profit', label: 'Gross profit' },
+    { key: 'operating-profit', label: 'Operating profit' },
+    { key: 'profit-after-finance', label: 'After finance' }
+  ];
+  const comparisonChartData = Object.fromEntries(types.map((type) => [type, chartMetrics.map((metric) => ({
+    label: metric.label,
+    first: Number(currentRowsByType[type].get(metric.key)?.amount || 0),
+    second: Number(comparisonRowsByType[type].get(metric.key)?.amount || 0)
+  }))]));
   return <>
     <div role="tablist" aria-label="Report view" className="mb-4 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 shadow-panel">
       {reportViews.map((tab) => <button key={tab.value} type="button" role="tab" aria-selected={view === tab.value} onClick={() => changeView(tab.value)} className={`shrink-0 rounded-lg px-4 py-2 text-sm font-medium transition ${view === tab.value ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-800'}`}>{tab.label}</button>)}
@@ -332,6 +344,29 @@ export default function ReportsPage() {
         ? <p className="mt-2 text-xs text-slate-400">Date ranges filter whole months. Day-level filtering is unavailable because financial records are stored by month.</p>
         : <p className="mt-2 text-xs text-slate-400">{reportDescription} {manualComparison ? (view === 'yoy' ? "Selected years: " + periodOne.financialYear + " and " + periodTwo.financialYear + ". Positive variations are green; negative variations are red." : "Selected: " + periodLabel(periodOne) + " and " + periodLabel(periodTwo) + ". Positive variations are green; negative variations are red.") : "Period: " + (comparisonLabels.current || periodLabel({ ...periodOne, accumulated: true })) + (comparisonLabels.previous ? " Compared with " + comparisonLabels.previous : "")}</p>}
     </Panel>
+
+    {view !== 'summary' && report && currentData && comparisonData && <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
+      {selectedTypes.map((type) => <Panel key={type} className="overflow-hidden p-4 sm:p-5">
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <div>
+            <p className={`text-xs font-semibold uppercase tracking-[.12em] ${type === 'accrual' ? 'text-blue-700' : 'text-emerald-700'}`}>{type === 'accrual' ? 'Accrued' : 'Actual'}</p>
+            <h3 className="mt-1 text-sm font-semibold text-ink">P&amp;L highlights</h3>
+          </div>
+          <div className="max-w-[60%] text-right text-[11px] leading-5 text-slate-400">{comparisonLabels.current} <span className="px-1 text-slate-300">vs</span> {comparisonLabels.previous}</div>
+        </div>
+        <ResponsiveContainer width="100%" height={260}>
+          <BarChart data={comparisonChartData[type]} margin={{ top: 8, right: 8, left: 0, bottom: 2 }} barCategoryGap="22%">
+            <CartesianGrid vertical={false} stroke="#edf1f6"/>
+            <XAxis dataKey="label" interval={0} tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: '#64748b' }} tickMargin={10}/>
+            <YAxis reversed tickFormatter={(value) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value)} tickLine={false} axisLine={false} width={48} tick={{ fontSize: 10, fill: '#94a3b8' }}/>
+            <Tooltip formatter={(value, name) => [cash(Number(value).toFixed(2)), name]} contentStyle={{ borderRadius: 10, borderColor: '#e2e8f0', boxShadow: '0 12px 24px rgba(15, 23, 42, 0.10)' }} labelStyle={{ color: '#334155', fontWeight: 600 }} itemStyle={{ fontSize: 12 }}/>
+            <Legend verticalAlign="top" align="right" height={30} iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11, color: '#64748b' }}/>
+            <Bar dataKey="first" name={comparisonLabels.current || 'Period 1'} fill="#60a5fa" radius={[4, 4, 0, 0]} maxBarSize={28}/>
+            <Bar dataKey="second" name={comparisonLabels.previous || 'Period 2'} fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={28}/>
+          </BarChart>
+        </ResponsiveContainer>
+      </Panel>)}
+    </div>}
 
     <div className="mb-4 flex flex-wrap items-center gap-2">
       {view !== 'summary' && <>
