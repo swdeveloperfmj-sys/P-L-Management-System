@@ -151,14 +151,14 @@ export default function PnlPage() {
       const entry = values[category._id] || {};
       for (const type of ['accrual', 'actual']) {
         const amount = String(entry[type] ?? '').trim();
-        if (amount && !/^-?\d{1,14}(?:\.\d{1,2})?$/.test(amount)) return toast.error(`Enter a valid amount for ${category.name} (${type === 'accrual' ? 'ACC' : 'ACT'}).`);
+        if (amount && !/^-?\d{1,14}(?:\.\d{1,2})?$/.test(amount)) return toast.error(`Enter a valid amount for ${category.name} (${type === 'accrual' ? 'PRED' : 'ACT'}).`);
       }
     }
     setSaving(true);
     try {
       const lines = (type) => entryCategories.map((category) => ({ accountCategory: category._id, amount: values[category._id]?.[type] ?? '' }));
       await api.post('/pnl/entries', { company: lockedFilters.company, sbClass: lockedFilters.sbClass, financialYear: entryPeriod.financialYear, month: Number(entryPeriod.month), accrual: lines('accrual'), actual: lines('actual') });
-      toast.success('ACC and ACT values saved.');
+      toast.success('Predicted and Actual values saved.');
       setRefreshKey((value) => value + 1);
     } catch (error) { toast.error(error.userMessage); }
     finally { setSaving(false); }
@@ -259,14 +259,14 @@ export default function PnlPage() {
     {!locked ? <Panel><EmptyState title="Choose and lock a reporting period" description="Select the company and sub-company, choose From and To dates, then click Lock details to load the P&L statement."/></Panel> : <>
       {entryPeriod ? <Panel className="no-print mb-4 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-          <div><h2 className="text-sm font-semibold text-ink">Enter P&amp;L values for {lockedPeriodLabel}</h2><p className="mt-1 text-xs text-slate-400">This range is within one month. ACC and ACT are saved for the full month.</p></div>
+          <div><h2 className="text-sm font-semibold text-ink">Enter P&amp;L values for {lockedPeriodLabel}</h2><p className="mt-1 text-xs text-slate-400">This range is within one month. Predicted and Actual values are saved for the full month.</p></div>
         </div>
         {!entryCategories.length ? <EmptyState title="P&L fields are not set up" description="Run npm run seed from the project folder to add the workbook P&L lines."/> : <div className="overflow-x-auto">
           <table className="w-full min-w-[620px] text-sm">
-            <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="w-[55%] px-5 py-3 text-left">P&L field</th><th className="px-5 py-3 text-center">ACC ({currency})</th><th className="px-5 py-3 text-center">ACT ({currency})</th></tr></thead>
+            <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="w-[55%] px-5 py-3 text-left">P&L field</th><th className="px-5 py-3 text-center">Predicted ({currency})</th><th className="px-5 py-3 text-center">Actual ({currency})</th></tr></thead>
             <tbody className="divide-y divide-slate-100">{entryCategories.map((category) => <tr key={category._id} className="hover:bg-slate-50/60">
               <td className="px-5 py-2.5 text-slate-600">{category.name}</td>
-              {['accrual', 'actual'].map((type) => <td key={type} className="px-5 py-2"><input type="text" inputMode="decimal" data-pnl-entry-input onKeyDown={focusNextEntryField} value={values[category._id]?.[type] ?? ''} onChange={updateValue(category._id, type)} placeholder="0.00" aria-label={`${category.name} ${type === 'accrual' ? 'ACC' : 'ACT'} amount`} disabled={loading || saving || !data} className="mx-auto w-full max-w-[220px] rounded-md border border-slate-200 bg-white px-3 py-2 text-right tabular-nums placeholder:text-slate-300 focus:border-blue-400 focus:outline-none disabled:bg-slate-50"/></td>)}
+              {['accrual', 'actual'].map((type) => <td key={type} className="px-5 py-2"><input type="text" inputMode="decimal" data-pnl-entry-input onKeyDown={focusNextEntryField} value={values[category._id]?.[type] ?? ''} onChange={updateValue(category._id, type)} placeholder="0.00" aria-label={`${category.name} ${type === 'accrual' ? 'Predicted' : 'Actual'} amount`} disabled={loading || saving || !data} className="mx-auto w-full max-w-[220px] rounded-md border border-slate-200 bg-white px-3 py-2 text-right tabular-nums placeholder:text-slate-300 focus:border-blue-400 focus:outline-none disabled:bg-slate-50"/></td>)}
             </tr>)}</tbody>
           </table>
         </div>}
@@ -284,11 +284,11 @@ export default function PnlPage() {
         </div></div>
         {loading && !data ? <div className="px-5 py-16 text-center text-sm text-slate-400">Loading statement…</div> : !data ? <EmptyState title="No statement data" description="The statement could not be loaded for this company and month."/> : <div className="overflow-x-auto">
           <table className="w-full min-w-[660px] text-sm">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="w-[50%] px-5 py-3 text-left">Description</th><th className="px-5 py-3 text-right">ACC</th><th className="px-5 py-3 text-right">ACT</th></tr></thead>
+            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="w-[50%] px-5 py-3 text-left">Description</th><th className="px-5 py-3 text-right">Predicted</th><th className="px-5 py-3 text-right">Actual</th></tr></thead>
             <tbody>{displayRows.map((row) => <StatementRow key={row.key} row={row} rowsByType={Object.fromEntries(['accrual', 'actual'].map((type) => [type, data?.[type]?.pnlRows?.find((item) => item.key === row.key)]))} types={['accrual', 'actual']} cash={currencyFormat} onExpand={toggleDetails} expanded={expanded} details={details}/>)}</tbody>
           </table>
         </div>}
-        <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-3 text-xs text-slate-400">Statement totals and percentages are calculated from the detail lines. ACC and ACT are stored separately.</div>
+        <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-3 text-xs text-slate-400">Statement totals and percentages are calculated from the detail lines. Predicted and Actual values are stored separately.</div>
       </Panel>
     </>}
   </>;
@@ -314,7 +314,7 @@ function StatementRow({ row, rowsByType, types, cash, onExpand, expanded, detail
     </tr>
     {isOpen && <tr><td colSpan={types.length + 1} className="bg-slate-50/60 px-8 py-2">
       {types.map((type) => <div key={type} className="mb-2 last:mb-0">
-        <div className="mb-1 text-[10px] font-semibold uppercase text-slate-400">{type === 'accrual' ? 'Accrued accounts' : 'Actual accounts'}</div>
+        <div className="mb-1 text-[10px] font-semibold uppercase text-slate-400">{type === 'accrual' ? 'Predicted accounts' : 'Actual accounts'}</div>
         {(details[row.key]?.[type] || []).length ? details[row.key][type].map((line) => <div key={line._id} className="flex justify-between gap-3 py-1 text-xs text-slate-500"><span>{line.accountCode ? `${line.accountCode} · ` : ''}{line.accountDescription}</span><span className="tabular-nums">{cash(line.amount)}</span></div>) : <div className="text-xs text-slate-400">No account lines in this field.</div>}
       </div>)}
     </td></tr>}

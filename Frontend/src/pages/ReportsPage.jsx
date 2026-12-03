@@ -12,7 +12,7 @@ import { formatMoney } from '../lib/format.js';
 import { monthEndDate, monthStartDate, periodRangeParams } from '../lib/period-range.js';
 
 const types = ['accrual', 'actual'];
-const typeLabels = { accrual: 'ACC', actual: 'ACT' };
+const typeLabels = { accrual: 'PRED', actual: 'ACT' };
 const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const genericBucketCodes = new Set(['REV', 'COS', 'OPEX', 'OINC', 'OEXP']);
 const reportViews = [
@@ -134,6 +134,14 @@ function PnlItemPicker({ items, value, onChange }) {
 
 function periodLabel(period) {
   if (!period) return '';
+  if (period.range) {
+    const format = (part) => part ? `${monthNames[Number(part.month) - 1]} ${part.financialYear}` : '';
+    const from = format(period.range.from);
+    const to = format(period.range.to);
+    if (from && to) return `${from} to ${to}`;
+    if (from) return `${from} onward`;
+    if (to) return `Through ${to}`;
+  }
   if (period.annual) return String(period.financialYear);
   const month = monthNames[Number(period.month) - 1];
   return period.accumulated ? `January to ${month} ${period.financialYear}` : `${month} ${period.financialYear}`;
@@ -148,6 +156,8 @@ export default function ReportsPage() {
   const [filters, setFilters] = useState({ company: '', sbClass: '' });
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [accumulatedFrom, setAccumulatedFrom] = useState(() => monthStartDate(now.getFullYear(), 1));
+  const [accumulatedTo, setAccumulatedTo] = useState(() => dateValue(now));
   const [dateRangePreset, setDateRangePreset] = useState('all');
   const [periodOne, setPeriodOne] = useState({ financialYear: String(now.getFullYear()), month: String(now.getMonth() + 1) });
   const [periodTwo, setPeriodTwo] = useState(() => previousMonth({ financialYear: String(now.getFullYear()), month: String(now.getMonth() + 1) }));
@@ -181,7 +191,7 @@ export default function ReportsPage() {
 
   const query = useMemo(() => ({
     ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value)),
-    ...(view === 'summary' ? periodRangeParams(dateFrom, dateTo) : view === 'yoy' ? {
+    ...(view === 'summary' ? periodRangeParams(dateFrom, dateTo) : view === 'accumulated' ? periodRangeParams(accumulatedFrom, accumulatedTo) : view === 'yoy' ? {
       financialYear: periodOne.financialYear,
       month: '12',
       annual: 'true',
@@ -193,10 +203,12 @@ export default function ReportsPage() {
         comparisonMonth: periodTwo.month
       }
     } : periodOne)
-  }), [filters, view, dateFrom, dateTo, periodOne, periodTwo]);
+  }), [filters, view, dateFrom, dateTo, accumulatedFrom, accumulatedTo, periodOne, periodTwo]);
 
   useEffect(() => {
-    if (view !== 'summary' && (!periodOne.financialYear || (view !== 'yoy' && !periodOne.month) || (view === 'mom' && (!periodTwo.financialYear || !periodTwo.month)) || (view === 'yoy' && !periodTwo.financialYear))) return undefined;
+    if ((view === 'mom' && (!periodOne.financialYear || !periodOne.month || !periodTwo.financialYear || !periodTwo.month))
+      || (view === 'yoy' && (!periodOne.financialYear || !periodTwo.financialYear))
+      || (view === 'accumulated' && (!accumulatedFrom || !accumulatedTo))) return undefined;
     let active = true;
     setReport(null);
     setLoading(true);
@@ -207,7 +219,7 @@ export default function ReportsPage() {
       .catch((error) => { if (active) toast.error(error.userMessage); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [query, view]);
+  }, [query, view, periodOne, periodTwo, accumulatedFrom, accumulatedTo]);
 
   const update = (field) => (event) => {
     const value = event.target.value;
@@ -224,6 +236,15 @@ export default function ReportsPage() {
     setDateTo(value);
     if (value && dateFrom && value < dateFrom) setDateFrom(value);
   };
+  const updateAccumulatedDate = (bound) => (value) => {
+    if (bound === 'from') {
+      setAccumulatedFrom(value);
+      if (value && accumulatedTo && value > accumulatedTo) setAccumulatedTo(value);
+      return;
+    }
+    setAccumulatedTo(value);
+    if (value && accumulatedFrom && value < accumulatedFrom) setAccumulatedFrom(value);
+  };
   const updateDateRangePreset = (event) => {
     const preset = event.target.value;
     if (!preset) { setDateRangePreset('all'); setDateFrom(''); setDateTo(''); return; }
@@ -235,6 +256,10 @@ export default function ReportsPage() {
   const changeView = (nextView) => {
     if (nextView === view) return;
     let latestPeriod = view === 'mom' || view === 'yoy' ? periodTwo : periodOne;
+    if (view === 'accumulated') {
+      const endPeriod = /^(\d{4})-(\d{2})-\d{2}$/.exec(accumulatedTo || '');
+      if (endPeriod) latestPeriod = { financialYear: endPeriod[1], month: String(Number(endPeriod[2])) };
+    }
     if (nextView !== 'summary' && view === 'summary') {
       const periodDate = dateTo || dateFrom;
       const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(periodDate || '');
@@ -247,7 +272,11 @@ export default function ReportsPage() {
     } else if (nextView === 'yoy') {
       setPeriodOne({ ...latestPeriod, financialYear: shiftFinancialYear(latestPeriod.financialYear, -1) });
       setPeriodTwo(latestPeriod);
-    } else if (nextView === 'accumulated') setPeriodOne(latestPeriod);
+    } else if (nextView === 'accumulated') {
+      setPeriodOne(latestPeriod);
+      setAccumulatedFrom(monthStartDate(latestPeriod.financialYear, 1));
+      setAccumulatedTo(monthEndDate(latestPeriod.financialYear, Number(latestPeriod.month)));
+    }
     setView(nextView);
   };
   const exportReport = async () => {
@@ -261,6 +290,8 @@ export default function ReportsPage() {
           ? view === 'yoy'
             ? `pnl-yoy-${periodOne.financialYear}-vs-${periodTwo.financialYear}.xlsx`
             : `pnl-mom-${firstLabel}-vs-${secondLabel}.xlsx`
+          : view === 'accumulated'
+            ? `pnl-accumulated-${`${accumulatedFrom}-to-${accumulatedTo}`.replace(/[^a-zA-Z0-9_-]/g, '-')}.xlsx`
           : `pnl-${view}-${firstLabel}.xlsx`;
         await downloadFile('/export/pnl-comparison', filename, { ...query, view, series, ...accountCategories });
       }
@@ -295,8 +326,8 @@ export default function ReportsPage() {
   const manualComparison = view === 'mom' || view === 'yoy';
   const reportDescription = view === 'mom' ? 'Compare any two selected months. Variation is Month 2 minus Month 1.'
     : view === 'yoy' ? 'Compare the full-year totals for two selected financial years. Variation is Year 2 minus Year 1.'
-      : view === 'accumulated' ? 'Compare the financial-year total to date with the same period last year.'
-          : 'Detailed P&L lines, subtotals and percentages. Accrued and Actual amounts are shown separately.';
+      : view === 'accumulated' ? 'Compare the selected date range with the same period last year.'
+          : 'Detailed P&L lines, subtotals and percentages. Predicted and Actual amounts are shown separately.';
   const comparisonLabels = report ? {
     current: periodLabel(report.currentPeriod),
     previous: periodLabel(report.comparisonPeriod)
@@ -337,7 +368,10 @@ export default function ReportsPage() {
       </> : view === 'yoy' ? <>
         <ReportingYearPicker label="Year 1" value={periodOne.financialYear} onChange={(financialYear) => setPeriodOne((current) => ({ ...current, financialYear }))}/>
         <ReportingYearPicker label="Year 2" value={periodTwo.financialYear} onChange={(financialYear) => setPeriodTwo((current) => ({ ...current, financialYear }))}/>
-      </> : <ReportingMonthPicker label="Period ending" financialYear={periodOne.financialYear} month={periodOne.month} onChange={setPeriodOne}/>}
+      </> : <>
+        <CalendarDatePicker label="From date" value={accumulatedFrom} onChange={updateAccumulatedDate('from')}/>
+        <CalendarDatePicker label="To date" value={accumulatedTo} onChange={updateAccumulatedDate('to')}/>
+      </>}
       <PnlItemPicker items={pnlItems} value={selectedPnlItems} onChange={setSelectedPnlItems}/>
     </div>
       {view === 'summary'
@@ -349,7 +383,7 @@ export default function ReportsPage() {
       {selectedTypes.map((type) => <Panel key={type} className="overflow-hidden p-4 sm:p-5">
         <div className="mb-3 flex items-start justify-between gap-3">
           <div>
-            <p className={`text-xs font-semibold uppercase tracking-[.12em] ${type === 'accrual' ? 'text-blue-700' : 'text-emerald-700'}`}>{type === 'accrual' ? 'Accrued' : 'Actual'}</p>
+            <p className={`text-xs font-semibold uppercase tracking-[.12em] ${type === 'accrual' ? 'text-blue-700' : 'text-emerald-700'}`}>{type === 'accrual' ? 'Predicted' : 'Actual'}</p>
             <h3 className="mt-1 text-sm font-semibold text-ink">P&amp;L highlights</h3>
           </div>
           <div className="max-w-[60%] text-right text-[11px] leading-5 text-slate-400">{comparisonLabels.current} <span className="px-1 text-slate-300">vs</span> {comparisonLabels.previous}</div>
@@ -371,7 +405,7 @@ export default function ReportsPage() {
     <div className="mb-4 flex flex-wrap items-center gap-2">
       {view !== 'summary' && <>
         <span className="text-xs font-medium uppercase tracking-wide text-slate-400">Show series</span>
-        {['both', 'accrual', 'actual'].map((item) => <button key={item} type="button" onClick={() => setSeries(item)} aria-pressed={series === item} className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${series === item ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'}`}>{item === 'both' ? 'ACC + ACT' : typeLabels[item]}</button>)}
+        {['both', 'accrual', 'actual'].map((item) => <button key={item} type="button" onClick={() => setSeries(item)} aria-pressed={series === item} className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${series === item ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'}`}>{item === 'both' ? 'PRED + ACT' : typeLabels[item]}</button>)}
       </>}
       <Button className="ml-auto shrink-0" variant="outline" onClick={exportReport}><Download size={15}/> Export report</Button>
     </div>
@@ -383,7 +417,7 @@ export default function ReportsPage() {
           : <div className="overflow-x-auto"><table className={view === 'summary' ? 'w-full min-w-[680px] text-sm' : 'w-full min-w-[900px] text-sm'}>
             <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>
               <th className="w-[36%] px-5 py-3 text-left">P&amp;L details</th>
-              {view === 'summary' ? <><th className="px-5 py-3 text-right">Accrued ({currency})</th><th className="px-5 py-3 text-right">Actual ({currency})</th></> : selectedTypes.flatMap((type) => [
+              {view === 'summary' ? <><th className="px-5 py-3 text-right">Predicted ({currency})</th><th className="px-5 py-3 text-right">Actual ({currency})</th></> : selectedTypes.flatMap((type) => [
                 <th key={type + '-first'} className="px-5 py-3 text-right">{typeLabels[type]} {manualComparison ? (view === 'yoy' ? 'Year 1' : 'Month 1') : 'Current'}<br/><span className="font-normal normal-case">{comparisonLabels.current}</span></th>,
                 <th key={type + '-second'} className="px-5 py-3 text-right">{typeLabels[type]} {manualComparison ? (view === 'yoy' ? 'Year 2' : 'Month 2') : 'Comparison'}<br/><span className="font-normal normal-case">{comparisonLabels.previous}</span></th>,
                 <th key={type + '-variation'} className="px-5 py-3 text-right">{typeLabels[type]} Variation<br/><span className="font-normal normal-case">{manualComparison ? (view === 'yoy' ? 'Year 2 minus Year 1' : 'Month 2 minus Month 1') : 'Current minus Comparison'}</span></th>
