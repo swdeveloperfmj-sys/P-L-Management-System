@@ -70,10 +70,13 @@ The API returns `{ success, data, meta? }` on success and `{ success: false, mes
 - `/api/accruals`, `/api/actuals` (CRUD and `/bulk`)
 - `/api/financial-periods`, `/api/settings`
 - `/api/dashboard`, `/api/pnl`, `/api/pnl/entries`, `/api/pnl/details`, `/api/reports`
+- `/api/reports/financial-years`, `/api/reports/comparison`
 - `/api/import/preview`, `/api/import/confirm`
 - `/api/export/:kind`, `/api/export/pnl`, `/api/export/template/:kind`
 
 List endpoints accept `page`, `limit`, `search`, plus the relevant company, category and period filters. `limit` is capped at 100 for regular list endpoints and bulk entry/import accepts up to 500 rows.
+
+The Reports page includes MoM, YoY, accumulated year-to-date and Actual-versus-Accrual variation views. MoM compares with the previous period, including the prior financial year's last month when the selected month is January. YoY compares the same month across financial years. Accumulated views compare year-to-date totals through the selected month. Variations are calculated with integer cents; percentage rows show percentage-point changes, and percentage changes are omitted for zero comparison amounts. Other percentage changes use `(current - comparison) / comparison`.
 
 ## Authentication extension point
 

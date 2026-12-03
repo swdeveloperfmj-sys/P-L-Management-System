@@ -168,6 +168,14 @@ export default function PnlPage() {
     ...current,
     [categoryId]: { ...(current[categoryId] || {}), [type]: event.target.value }
   }));
+  const focusNextEntryField = (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const fields = Array.from(event.currentTarget.closest('table')?.querySelectorAll('[data-pnl-entry-input]') || [])
+      .filter((field) => !field.disabled);
+    const nextField = fields[fields.indexOf(event.currentTarget) + 1];
+    nextField?.focus();
+  };
   const exportStatement = async () => {
     if (!lockedFilters) return;
     try { await downloadFile('/export/pnl', 'profit-and-loss.xlsx', { ...reportQuery(lockedFilters), mode: 'both' }); }
@@ -258,7 +266,7 @@ export default function PnlPage() {
             <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="w-[55%] px-5 py-3 text-left">P&L field</th><th className="px-5 py-3 text-center">ACC ({currency})</th><th className="px-5 py-3 text-center">ACT ({currency})</th></tr></thead>
             <tbody className="divide-y divide-slate-100">{entryCategories.map((category) => <tr key={category._id} className="hover:bg-slate-50/60">
               <td className="px-5 py-2.5 text-slate-600">{category.name}</td>
-              {['accrual', 'actual'].map((type) => <td key={type} className="px-5 py-2"><input type="text" inputMode="decimal" value={values[category._id]?.[type] ?? ''} onChange={updateValue(category._id, type)} placeholder="0.00" aria-label={`${category.name} ${type === 'accrual' ? 'ACC' : 'ACT'} amount`} disabled={loading || saving || !data} className="mx-auto w-full max-w-[220px] rounded-md border border-slate-200 bg-white px-3 py-2 text-right tabular-nums placeholder:text-slate-300 focus:border-blue-400 focus:outline-none disabled:bg-slate-50"/></td>)}
+              {['accrual', 'actual'].map((type) => <td key={type} className="px-5 py-2"><input type="text" inputMode="decimal" data-pnl-entry-input onKeyDown={focusNextEntryField} value={values[category._id]?.[type] ?? ''} onChange={updateValue(category._id, type)} placeholder="0.00" aria-label={`${category.name} ${type === 'accrual' ? 'ACC' : 'ACT'} amount`} disabled={loading || saving || !data} className="mx-auto w-full max-w-[220px] rounded-md border border-slate-200 bg-white px-3 py-2 text-right tabular-nums placeholder:text-slate-300 focus:border-blue-400 focus:outline-none disabled:bg-slate-50"/></td>)}
             </tr>)}</tbody>
           </table>
         </div>}

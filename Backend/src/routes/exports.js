@@ -10,6 +10,7 @@ import mongoose from 'mongoose';
 import { asyncRoute, fail, ok } from '../utils/api.js';
 import { buildPnlRows } from '../utils/pnl-template.js';
 import { financialMonthMatch, financialPeriodMatch, financialYearLabel, financialYearMatch } from '../utils/financial-year.js';
+import { getComparisonReport } from './financial.js';
 
 const router = express.Router();
 const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -29,6 +30,140 @@ router.get('/template/:kind', asyncRoute(async (req, res) => {
   const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="${kind}-template.xlsx"`);
+  return res.send(buffer);
+}));
+router.get('/pnl-comparison', asyncRoute(async (req, res) => {
+  const report = await getComparisonReport(req.query);
+  const view = report.view;
+  const series = view === 'variation' ? 'both' : (req.query.series || 'both');
+  if (!['accrual', 'actual', 'both'].includes(series)) throw fail(400, 'Choose Accrual, Actual or Both for the comparison export.');
+
+  const typeNames = { accrual: 'ACC', actual: 'ACT' };
+  const types = series === 'both' ? ['accrual', 'actual'] : [series];
+  const currentRows = types.flatMap((type) => report.current[type].pnlRows);
+  const comparisonRows = report.comparison ? types.flatMap((type) => report.comparison[type].pnlRows) : [];
+  const rowsByKey = new Map();
+  for (const row of [...currentRows, ...comparisonRows]) if (!rowsByKey.has(row.key)) rowsByKey.set(row.key, row);
+
+  const requestedItemIds = req.query.accountCategories ? [...new Set(String(req.query.accountCategories).split(',').map((id) => id.trim()).filter(Boolean))] : [];
+  if (requestedItemIds.length > 100 || requestedItemIds.some((id) => !mongoose.isValidObjectId(id))) throw fail(400, 'Select up to 100 valid P&L items.');
+  const selectedItems = requestedItemIds.length ? await AccountCategory.find({ _id: { $in: requestedItemIds } }).select('name').lean() : [];
+  if (selectedItems.length !== requestedItemIds.length) throw fail(400, 'One or more selected P&L items are unavailable.');
+  let pnlRows = [...rowsByKey.values()];
+  if (requestedItemIds.length) {
+    const selectedIds = new Set(requestedItemIds);
+    const filteredRows = [];
+    let pendingSection = null;
+    let sectionAdded = false;
+    for (const row of pnlRows) {
+      if (row.kind === 'section') { pendingSection = row; sectionAdded = false; continue; }
+      if (!row.categoryIds?.some((id) => selectedIds.has(String(id)))) continue;
+      if (pendingSection && !sectionAdded) { filteredRows.push(pendingSection); sectionAdded = true; }
+      filteredRows.push(row);
+    }
+    pnlRows = filteredRows;
+  }
+
+  const labelPeriod = (period) => {
+    if (!period) return '';
+    if (period.annual) return String(period.financialYear);
+    const endMonth = monthNames[period.month - 1];
+    return period.accumulated ? `January to ${endMonth} ${period.financialYear}` : `${endMonth} ${period.financialYear}`;
+  };
+  const headers = view === 'variation'
+    ? ['Description', 'Accrual', 'Actual', 'Variation (ACT - ACC)', 'Variation %']
+    : ['Description', ...types.flatMap((type) => [
+      `${typeNames[type]} ${view === 'mom' ? 'Month 1' : view === 'yoy' ? 'Year 1' : 'current'}`,
+      `${typeNames[type]} ${view === 'mom' ? 'Month 2' : view === 'yoy' ? 'Year 2' : 'comparison'}`,
+      `${typeNames[type]} Variation (${view === 'mom' ? 'Month 2 - Month 1' : view === 'yoy' ? 'Year 2 - Year 1' : 'current - comparison'})`
+    ])];
+  const rowFor = (result, type, key) => result?.[type]?.pnlRows.find((row) => row.key === key)?.amount || '0.00';
+  const cents = (value) => {
+    const [whole = '0', fraction = ''] = String(value ?? '0').split('.');
+    const sign = whole.startsWith('-') ? -1n : 1n;
+    return BigInt(whole || 0) * 100n + sign * BigInt((fraction + '00').slice(0, 2));
+  };
+  const money = (value) => {
+    const sign = value < 0n ? '-' : '';
+    const absolute = value < 0n ? -value : value;
+    return `${sign}${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`;
+  };
+  const percentChange = (current, baseline) => {
+    const base = cents(baseline);
+    if (base === 0n) return '';
+    const difference = cents(current) - base;
+    const top = (difference < 0n ? -difference : difference) * 10000n;
+    const bottom = base < 0n ? -base : base;
+    const rounded = (top + bottom / 2n) / bottom;
+    const sign = (difference < 0n) !== (base < 0n) ? '-' : '';
+    return `${sign}${rounded / 100n}.${String(rounded % 100n).padStart(2, '0')}`;
+  };
+  const values = pnlRows.map((row) => {
+    if (row.kind === 'section') return [row.label, ...headers.slice(1).map(() => '')];
+    if (view === 'variation') {
+      const accrual = rowFor(report.current, 'accrual', row.key);
+      const actual = rowFor(report.current, 'actual', row.key);
+      const difference = money(cents(actual) - cents(accrual));
+      const currentAccrual = Number(accrual) / (row.kind === 'percentage' ? 100 : 1);
+      const currentActual = Number(actual) / (row.kind === 'percentage' ? 100 : 1);
+      const changePct = row.kind === 'percentage' ? '' : percentChange(actual, accrual);
+      return [row.label, currentAccrual, currentActual, Number(difference), changePct === '' ? '' : Number(changePct) / 100];
+    }
+    const output = [row.label];
+    for (const type of types) {
+      const current = rowFor(report.current, type, row.key);
+      const previous = rowFor(report.comparison, type, row.key);
+      const difference = money(view === 'mom' || view === 'yoy' ? cents(previous) - cents(current) : cents(current) - cents(previous));
+      const divisor = row.kind === 'percentage' ? 100 : 1;
+      output.push(Number(current) / divisor, Number(previous) / divisor, Number(difference));
+    }
+    return output;
+  });
+
+  const selectedCompany = req.query.company ? await Company.findById(req.query.company).select('name').lean() : null;
+  const selectedSBClass = req.query.sbClass && req.query.sbClass !== 'none' ? await SBClass.findById(req.query.sbClass).select('name').lean() : null;
+  const scopeRows = [
+    ['Profit and Loss Comparison Report'],
+    [`View: ${view === 'mom' ? 'Month over Month' : view === 'yoy' ? 'Year over Year' : view === 'accumulated' ? 'Accumulated' : 'Accrual vs Actual Variation'}`],
+    [`Current period: ${labelPeriod(report.currentPeriod)}`],
+    ...(report.comparisonPeriod ? [[`Comparison period: ${labelPeriod(report.comparisonPeriod)}`]] : []),
+    ...(selectedCompany ? [[`Company: ${selectedCompany.name}`]] : []),
+    ...(req.query.sbClass === 'none' ? [['Sub-company: Company-wide (no sub-company)']] : selectedSBClass ? [[`Sub-company: ${selectedSBClass.name}`]] : []),
+    ...(selectedItems.length ? [[`P&L items: ${selectedItems.map((item) => item.name).join(', ')}`]] : []),
+    []
+  ];
+  const headerRow = scopeRows.length;
+  const worksheet = XLSX.utils.aoa_to_sheet([...scopeRows, headers, ...values]);
+  worksheet['!cols'] = [{ wch: 42 }, ...headers.slice(1).map(() => ({ wch: 19 }))];
+  for (let index = 0; index < pnlRows.length; index++) {
+    const row = pnlRows[index];
+    if (row.kind === 'section') continue;
+    const excelRow = headerRow + index + 1;
+    for (let column = 1; column < headers.length; column++) {
+      const cell = worksheet[XLSX.utils.encode_cell({ r: excelRow, c: column })];
+      if (!cell) continue;
+      if (view === 'variation') {
+        if (row.kind === 'percentage') cell.z = column <= 2 ? '0.00%' : column === 3 ? '0.00 "pp"' : '@';
+        else if (column === 4) cell.z = '0.00%';
+        else cell.z = '#,##0.00;[Red](#,##0.00);-';
+      } else if (row.kind === 'percentage') {
+        if ((column - 1) % 3 === 0 || (column - 1) % 3 === 1) cell.z = '0.00%';
+        else cell.z = '[Green]+0.00 "pp";[Red]-0.00 "pp";0.00 "pp"';
+      } else if ((column - 1) % 3 === 2) cell.z = '[Green]+#,##0.00;[Red]-#,##0.00;-';
+      else cell.z = '#,##0.00;[Red](#,##0.00);-';
+    }
+  }
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'P&L Comparison');
+  const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  const yearFilePart = report.currentPeriod.financialYear.replace(/[^a-zA-Z0-9_-]/g, '-');
+  const filename = view === 'mom' || view === 'yoy'
+    ? view === 'yoy'
+      ? `pnl-yoy-${yearFilePart}-vs-${report.comparisonPeriod.financialYear}.xlsx`
+      : `pnl-mom-${yearFilePart}-${report.currentPeriod.month}-vs-${report.comparisonPeriod.financialYear}-${report.comparisonPeriod.month}.xlsx`
+    : `pnl-${view}-${yearFilePart}-${report.currentPeriod.month}.xlsx`;
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   return res.send(buffer);
 }));
 router.get('/pnl', asyncRoute(async (req, res) => {
