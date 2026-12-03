@@ -2,7 +2,6 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, downloadFile, payload } from '../lib/api.js';
-import PageTitle from '../components/PageTitle.jsx';
 import { Button, Panel, Select } from '../components/Ui.jsx';
 import CalendarDatePicker from '../components/CalendarDatePicker.jsx';
 import ReportingMonthPicker from '../components/ReportingMonthPicker.jsx';
@@ -309,8 +308,6 @@ export default function ReportsPage() {
     return (value > 0n ? '+' : '') + cash(moneyOf(value));
   };
   return <>
-    <PageTitle title="Reports" description="Review monthly, comparative and Accrual vs Actual P&L reports." action={<Button variant="outline" onClick={exportReport}><Download size={15}/> Export report</Button>}/>
-
     <div role="tablist" aria-label="Report view" className="mb-4 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 shadow-panel">
       {reportViews.map((tab) => <button key={tab.value} type="button" role="tab" aria-selected={view === tab.value} onClick={() => changeView(tab.value)} className={`shrink-0 rounded-lg px-4 py-2 text-sm font-medium transition ${view === tab.value ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-800'}`}>{tab.label}</button>)}
     </div>
@@ -336,10 +333,13 @@ export default function ReportsPage() {
         : <p className="mt-2 text-xs text-slate-400">{reportDescription} {manualComparison ? (view === 'yoy' ? "Selected years: " + periodOne.financialYear + " and " + periodTwo.financialYear + ". Positive variations are green; negative variations are red." : "Selected: " + periodLabel(periodOne) + " and " + periodLabel(periodTwo) + ". Positive variations are green; negative variations are red.") : "Period: " + (comparisonLabels.current || periodLabel({ ...periodOne, accumulated: true })) + (comparisonLabels.previous ? " Compared with " + comparisonLabels.previous : "")}</p>}
     </Panel>
 
-    {view !== 'summary' && <div className="mb-4 flex flex-wrap items-center gap-2">
-      <span className="text-xs font-medium uppercase tracking-wide text-slate-400">Show series</span>
-      {['both', 'accrual', 'actual'].map((item) => <button key={item} type="button" onClick={() => setSeries(item)} aria-pressed={series === item} className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${series === item ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'}`}>{item === 'both' ? 'ACC + ACT' : typeLabels[item]}</button>)}
-    </div>}
+    <div className="mb-4 flex flex-wrap items-center gap-2">
+      {view !== 'summary' && <>
+        <span className="text-xs font-medium uppercase tracking-wide text-slate-400">Show series</span>
+        {['both', 'accrual', 'actual'].map((item) => <button key={item} type="button" onClick={() => setSeries(item)} aria-pressed={series === item} className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${series === item ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'}`}>{item === 'both' ? 'ACC + ACT' : typeLabels[item]}</button>)}
+      </>}
+      <Button className="ml-auto shrink-0" variant="outline" onClick={exportReport}><Download size={15}/> Export report</Button>
+    </div>
 
     <Panel className="overflow-hidden">
       <div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-semibold text-ink">{view === 'summary' ? 'Financial summary' : view === 'mom' ? 'Month over Month' : view === 'yoy' ? 'Year over Year' : 'Accumulated comparison'}</h2><p className="mt-1 text-xs text-slate-400">{reportDescription}</p></div>
