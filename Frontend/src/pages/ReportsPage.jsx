@@ -5,7 +5,6 @@ import { api, downloadFile, payload } from '../lib/api.js';
 import PageTitle from '../components/PageTitle.jsx';
 import { Button, Panel, Select } from '../components/Ui.jsx';
 import CalendarDatePicker from '../components/CalendarDatePicker.jsx';
-import ReportingPeriodPicker from '../components/ReportingPeriodPicker.jsx';
 import ReportingMonthPicker from '../components/ReportingMonthPicker.jsx';
 import ReportingYearPicker from '../components/ReportingYearPicker.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
@@ -329,7 +328,7 @@ export default function ReportsPage() {
       </> : view === 'yoy' ? <>
         <ReportingYearPicker label="Year 1" value={periodOne.financialYear} onChange={(financialYear) => setPeriodOne((current) => ({ ...current, financialYear }))}/>
         <ReportingYearPicker label="Year 2" value={periodTwo.financialYear} onChange={(financialYear) => setPeriodTwo((current) => ({ ...current, financialYear }))}/>
-      </> : <ReportingPeriodPicker label="Period ending" financialYear={periodOne.financialYear} month={periodOne.month} onChange={setPeriodOne}/>}
+      </> : <ReportingMonthPicker label="Period ending" financialYear={periodOne.financialYear} month={periodOne.month} onChange={setPeriodOne}/>}
       <PnlItemPicker items={pnlItems} value={selectedPnlItems} onChange={setSelectedPnlItems}/>
     </div>
       {view === 'summary'
