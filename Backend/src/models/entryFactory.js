@@ -6,6 +6,7 @@ export function makeEntryModel(name, collection) {
     sbClass: { type: mongoose.Schema.Types.ObjectId, ref: 'SBClass', default: null },
     account: { type: mongoose.Schema.Types.ObjectId, ref: 'Account', default: null },
     accountCategory: { type: mongoose.Schema.Types.ObjectId, ref: 'AccountCategory', required: true },
+    commonExpenseAllocation: { type: mongoose.Schema.Types.ObjectId, ref: 'CommonExpenseAllocation', default: null },
     accountCode: { type: String, trim: true, uppercase: true, maxlength: 60 },
     accountDescription: { type: String, required: true, trim: true, maxlength: 220 },
     lineKey: { type: String, required: true, select: false },

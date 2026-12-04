@@ -4,6 +4,7 @@ import { connectDatabase } from '../src/config/database.js';
 import AccountCategory from '../src/models/AccountCategory.js';
 import Company from '../src/models/Company.js';
 import SBClass from '../src/models/SBClass.js';
+import CommonExpenseRule from '../src/models/CommonExpenseRule.js';
 import Setting from '../src/models/Setting.js';
 
 await connectDatabase();
@@ -52,8 +53,8 @@ const workbookSubCompanies = {
   'URBAN TRENDZ (PVT) LTD': ['HC UCB'],
   'JOCKY SL': ['OGF SPEEDO', 'BIA'],
   'NA': ['HC JOCKEY', 'JCZ COL-06'],
-  'ROYAL LANKA AGENCIES (PVT) LTD': ['CRS TURRET', 'CRS SERVICE CENTRE', 'CRS-JL', 'OFFICE', 'CRS-UCB', 'KCC UCB'],
-  'JEWEL LAUREL (PVT) LTD': []
+  'ROYAL LANKA AGENCIES (PVT) LTD': ['CRS TURRET', 'CRS SERVICE CENTRE', 'CRS-JL', 'OFFICE', 'CRS OFFICE', 'CRS BENETTON', 'KCC BENETTON', 'CRS-UCB', 'KCC UCB'],
+  'JEWEL LAUREL (PVT) LTD': ['CRS-JL']
 };
 for (const item of [...defaults, ...templateCategories]) await AccountCategory.updateOne({ code: item.code }, { $setOnInsert: item }, { upsert: true });
 for (const company of workbookCompanies) {
@@ -78,6 +79,38 @@ for (const [companyName, subCompanies] of Object.entries(workbookSubCompanies)) 
     );
   }
 }
+
+const allocationDefaults = {
+  CRS: [
+    { subCompanyName: 'CRS TURRET', companyName: 'ROYAL LANKA AGENCIES (PVT) LTD', percentage: 15 },
+    { subCompanyName: 'CRS GMT', companyName: 'GMT WATCHES (PVT) LTD', percentage: 15 },
+    { subCompanyName: 'CRS SERVICE CENTRE', companyName: 'ROYAL LANKA AGENCIES (PVT) LTD', percentage: 5 },
+    { subCompanyName: 'CRS-JL', companyName: 'JEWEL LAUREL (PVT) LTD', percentage: 25 },
+    { subCompanyName: 'CRS OFFICE', companyName: 'ROYAL LANKA AGENCIES (PVT) LTD', percentage: 13.3 },
+    { subCompanyName: 'CRS BENETTON', companyName: 'ROYAL LANKA AGENCIES (PVT) LTD', percentage: 26.7 }
+  ],
+  KCC: [
+    { subCompanyName: 'KCC BENETTON', companyName: 'ROYAL LANKA AGENCIES (PVT) LTD', percentage: 60 },
+    { subCompanyName: 'KCC GMT', companyName: 'GMT WATCHES (PVT) LTD', percentage: 40 }
+  ]
+};
+for (const [mainLocation, rows] of Object.entries(allocationDefaults)) {
+  const mappedRows = [];
+  for (const row of rows) {
+    const company = await Company.findOne({ name: row.companyName });
+    if (!company) throw new Error(`Cannot set up common expense allocations: company ${row.companyName} was not found.`);
+    const sbClass = await SBClass.findOne({ company: company._id, name: row.subCompanyName });
+    if (!sbClass) throw new Error(`Cannot set up common expense allocations: sub-company ${row.subCompanyName} for ${row.companyName} was not found.`);
+    if (!company.isActive || !sbClass.isActive) throw new Error(`Cannot set up common expense allocations: ${row.subCompanyName} or its company is inactive.`);
+    mappedRows.push({ company: company._id, sbClass: sbClass._id, percentage: row.percentage });
+  }
+  const existingRule = await CommonExpenseRule.findOne({ mainLocation });
+  if (!existingRule) await CommonExpenseRule.create({ mainLocation, rows: mappedRows });
+  else if (!existingRule.rows.length || existingRule.rows.some((row) => !row.sbClass && !row.companyWide)) {
+    existingRule.rows = mappedRows;
+    await existingRule.save();
+  }
+}
 await Setting.updateOne({ key: 'currency' }, { $setOnInsert: { key: 'currency', value: 'LKR', description: 'Default display currency' } }, { upsert: true });
-console.log('Workbook companies, sub-companies, P&L categories and currency setting are ready. Existing company records were left unchanged.');
+console.log('Workbook companies, sub-companies, P&L categories, sub-company common expense allocation rules and currency setting are ready. Existing detailed allocation percentages are preserved.');
 await mongoose.disconnect();

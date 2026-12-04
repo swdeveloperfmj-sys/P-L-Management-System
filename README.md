@@ -20,13 +20,13 @@ A local development P&L application with a React/Vite interface, an Express REST
    ```
 
 4. Start MongoDB.
-5. Add the workbook companies, P&L categories and LKR setting:
+5. Add the workbook companies, P&L categories, CRS/KCC common expense allocation rules and LKR setting:
 
    ```powershell
-   npm run seed
+   npm run seed --prefix Backend
    ```
 
-   This adds the company names from the workbook's `COMPANIES` tab and the detailed line categories from its `P&L` tab. The workbook has no company codes, so new companies receive internal codes such as `WB-001`; existing companies are left unchanged. It does not create accounts or account mappings.
+   This adds the company names from the workbook's `COMPANIES` tab, the detailed line categories from its `P&L` tab, and the initial CRS/KCC sub-company allocation percentages. The workbook has no company codes, so new companies receive internal codes such as `WB-001`; existing company records and detailed allocation rules are preserved. It does not create accounts or account mappings.
 
 6. Build the web app:
 
@@ -50,7 +50,9 @@ Keep Node.js and MongoDB installed. After restarting Windows, run `Start-Ledgerl
 
 ## Source workbook
 
-The P&L screen follows the field labels in the workbook's `P&L` tab. Choose a company, financial year and month, then lock those details and enter ACC and ACT values on the same page. This screen lock holds the chosen company and period while entering values; it does not close the accounting period. The workbook provides labels but no formulas, so the app calculates the standard subtotals: actual sales less discount, net sales after VAT and SSCL, gross profit after COG, operating profit after operating expenses, and profit after the listed finance costs. Percentage rows use the corresponding sales or net income value as their denominator. The `npm run seed` command adds the workbook company names and P&L categories.
+The P&L screen follows the field labels in the workbook's `P&L` tab. Choose a company, financial year and month, then lock those details and enter ACC and ACT values on the same page. This screen lock holds the chosen company and period while entering values; it does not close the accounting period. The workbook provides labels but no formulas, so the app calculates the standard subtotals: actual sales less discount, net sales after VAT and SSCL, gross profit after COG, operating profit after operating expenses, and profit after the listed finance costs. Percentage rows use the corresponding sales or net income value as their denominator. The `npm run seed --prefix Backend` command adds the workbook company names and P&L categories.
+
+The Common Expenses page keeps allocation rules for each main location and company target. A target can be a sub-company (SB Class) or company-wide when no sub-company is selected. A main location such as CRS or KCC can have multiple targets, each assigned a percentage, and must total 100%. Initial CRS percentages are CRS TURRET 15%, CRS GMT 15%, CRS SERVICE CENTRE 5%, CRS-JL 25%, CRS OFFICE 13.30%, and CRS BENETTON 26.70%; KCC percentages are KCC BENETTON 60% and KCC GMT 40%. `npm run seed --prefix Backend` adds these defaults and converts older company-only CRS/KCC rules to the detailed table values; later runs preserve saved detailed percentages. Posting a common expense stores its original total and percentage snapshot, then creates an Actual or Predicted entry for each selected target. The posting month is set to the current calendar month, and entries use the `Shared Expenses` P&L category automatically. The P&L Statement includes sub-company entries for the matching company and sub-company, or company-wide entries when Company-wide (no sub-company) is selected. Its displayed totals are prefilled from all matching entries. Allocation amounts are rounded to cents so their sum equals the entered total. Editing a rule affects later allocations; editing a posted allocation's total recalculates its target amounts using the percentages saved with that allocation and updates its linked P&L entries. Allocations in a closed financial period must be reopened before they can be edited or removed. The allocation source total is not separately included in P&L totals.
 
 ## Financial data rules
 
@@ -69,6 +71,7 @@ The API returns `{ success, data, meta? }` on success and `{ success: false, mes
 - `/api/companies`, `/api/account-categories`, `/api/accounts`
 - `/api/accruals`, `/api/actuals` (CRUD and `/bulk`)
 - `/api/financial-periods`, `/api/settings`
+- `/api/common-expenses/rules`, `/api/common-expenses/allocate`, `/api/common-expenses/allocations`
 - `/api/dashboard`, `/api/pnl`, `/api/pnl/entries`, `/api/pnl/details`, `/api/reports`
 - `/api/reports/financial-years`, `/api/reports/comparison`
 - `/api/import/preview`, `/api/import/confirm`
