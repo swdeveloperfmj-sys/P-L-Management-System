@@ -54,6 +54,8 @@ The P&L screen follows the field labels in the workbook's `P&L` tab. Choose a co
 
 The Common Expenses page keeps allocation rules for each main location and company target. A target can be a sub-company (SB Class) or company-wide when no sub-company is selected. A main location such as CRS or KCC can have multiple targets, each assigned a percentage, and must total 100%. Initial CRS percentages are CRS TURRET 15%, CRS GMT 15%, CRS SERVICE CENTRE 5%, CRS-JL 25%, CRS OFFICE 13.30%, and CRS BENETTON 26.70%; KCC percentages are KCC BENETTON 60% and KCC GMT 40%. `npm run seed --prefix Backend` adds these defaults and converts older company-only CRS/KCC rules to the detailed table values; later runs preserve saved detailed percentages. When posting a common expense, choose its P&L expense category and enter the total. The app stores the total and percentage snapshot, then creates an Actual or Predicted entry for each selected target under that category. The posting month is set to the current calendar month. The P&L Statement includes sub-company entries for the matching company and sub-company, or company-wide entries when Company-wide (no sub-company) is selected. Its displayed totals are prefilled from all matching entries. Allocation amounts are rounded to cents so their sum equals the entered total. Editing a rule affects later allocations; editing a posted allocation's total recalculates its target amounts using the percentages saved with that allocation and updates its linked P&L entries. Allocations in a closed financial period must be reopened before they can be edited or removed. The allocation source total is not separately included in P&L totals.
 
+The Employees & Salaries page imports employee roster details from `.xls` or `.xlsx` files, lets employees be assigned to companies and sub-companies, and accepts salary amounts in a separate spreadsheet. The roster import only keeps employee number, EPF number, name, department, location, cost centre and designation; bank and account columns are not stored. New roster rows remain unassigned until edited or selected for bulk assignment. Salary files need an `EPF No` (recommended) or `Name` column and a `Salary Amount` column. The preview reports unmatched, ambiguous, duplicate and unassigned rows; only ready rows are posted to the `Salaries` operating-expense category as Actual or Predicted entries for the chosen period. One salary upload is allowed per period and entry type. An upload can be removed and replaced while its period is open; linked P&L entries are managed with the batch.
+
 ## Financial data rules
 
 - Accrual records are stored in `accrualentries`; Actual records are stored in `actualentries`.
@@ -72,6 +74,8 @@ The API returns `{ success, data, meta? }` on success and `{ success: false, mes
 - `/api/accruals`, `/api/actuals` (CRUD and `/bulk`)
 - `/api/financial-periods`, `/api/settings`
 - `/api/common-expenses/rules`, `/api/common-expenses/allocate`, `/api/common-expenses/allocations`
+- `/api/employees`, `/api/employees/import/preview`, `/api/employees/import/confirm`
+- `/api/employees/salaries/preview`, `/api/employees/salaries/confirm`, `/api/employees/salaries/batches`
 - `/api/dashboard`, `/api/pnl`, `/api/pnl/entries`, `/api/pnl/details`, `/api/reports`
 - `/api/reports/financial-years`, `/api/reports/comparison`
 - `/api/import/preview`, `/api/import/confirm`

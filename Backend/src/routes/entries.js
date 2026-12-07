@@ -46,9 +46,10 @@ export function entryRouter(Model) {
     return ok(res.status(201), inserted, { count: inserted.length });
   }));
   router.put('/:id', asyncRoute(async (req, res) => {
-    const existing = await Model.findById(req.params.id).select('commonExpenseAllocation');
+    const existing = await Model.findById(req.params.id).select('commonExpenseAllocation salaryBatch');
     if (!existing) throw fail(404, 'Entry not found.');
     if (existing.commonExpenseAllocation) throw fail(409, 'This line belongs to a common expense allocation. Remove the full allocation from Common Expenses and enter it again.');
+    if (existing.salaryBatch) throw fail(409, 'This line belongs to a salary upload. Remove the full salary batch from Employees & Salaries and upload it again.');
     const row = { ...req.body };
     await validateEntry(row);
     row.lineKey = buildLineKey(row);
@@ -60,6 +61,7 @@ export function entryRouter(Model) {
     const entry = await Model.findById(req.params.id);
     if (!entry) throw fail(404, 'Entry not found.');
     if (entry.commonExpenseAllocation) throw fail(409, 'Remove the full allocation from the Common Expenses page.');
+    if (entry.salaryBatch) throw fail(409, 'Remove the full salary batch from Employees & Salaries.');
     if (await FinancialPeriod.exists({ financialYear: entry.financialYear, month: entry.month, isClosed: true })) throw fail(409, 'This financial period is closed. Reopen it before changing entries.');
     await Model.deleteOne({ _id: entry._id });
     return ok(res, { id: req.params.id, deleted: true });
@@ -68,6 +70,7 @@ export function entryRouter(Model) {
 }
 
 async function validateEntry(row) {
+  delete row.salaryBatch;
   if (row.sbClass === 'none' || row.sbClass === '') row.sbClass = null;
   if (row.account === '') row.account = undefined;
   if (!row.company || !row.accountCategory || !row.financialYear || !row.month || !row.accountDescription || row.amount === undefined) throw fail(400, 'Company, category, year, month, account description and amount are required.');

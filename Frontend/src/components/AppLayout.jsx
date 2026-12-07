@@ -1,12 +1,12 @@
 import { Suspense, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Activity, BarChart3, BookOpenCheck, Building2, ChevronLeft, ChevronRight, ClipboardList, FileSpreadsheet, LayoutDashboard, Layers, Menu, Moon, Settings, Sun, X, Split } from 'lucide-react';
+import { Activity, BarChart3, BookOpenCheck, Building2, ChevronLeft, ChevronRight, ClipboardList, FileSpreadsheet, LayoutDashboard, Layers, Menu, Moon, Settings, Sun, X, Split, UsersRound } from 'lucide-react';
 import { useSettings } from '../context/SettingsContext.jsx';
 import InstallAppButton from './InstallAppButton.jsx';
 
 const groups = [
   { label: 'OVERVIEW', links: [{ to: '/', label: 'Dashboard', icon: LayoutDashboard }] },
-  { label: 'ORGANIZATION', links: [{ to: '/companies', label: 'Companies', icon: Building2 }, { to: '/account-categories', label: 'Account Categories', icon: BookOpenCheck }, { to: '/common-expenses', label: 'Common Expenses', icon: Split }] },
+  { label: 'ORGANIZATION', links: [{ to: '/companies', label: 'Companies', icon: Building2 }, { to: '/employees', label: 'Employees & Salaries', icon: UsersRound }, { to: '/account-categories', label: 'Account Categories', icon: BookOpenCheck }, { to: '/common-expenses', label: 'Common Expenses', icon: Split }] },
   { label: 'FINANCIALS', links: [{ to: '/pnl', label: 'P&L Statement', icon: BarChart3 }, { to: '/reports', label: 'Reports', icon: ClipboardList }, { to: '/consolidate', label: 'Consolidate', icon: Layers }] },
   { label: 'TOOLS', links: [{ to: '/import-export', label: 'Import & Export', icon: FileSpreadsheet }, { to: '/settings', label: 'Settings', icon: Settings }] }
 ];
