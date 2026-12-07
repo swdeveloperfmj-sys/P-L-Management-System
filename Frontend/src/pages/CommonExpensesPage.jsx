@@ -161,6 +161,7 @@ export default function CommonExpensesPage() {
         financialYear: String(postingDate.getFullYear()),
         month: postingDate.getMonth() + 1,
         type: form.type,
+        accountCategory: form.accountCategory,
         amount: form.amount,
         expectedRuleUpdatedAt: selectedRule.updatedAt
       });
