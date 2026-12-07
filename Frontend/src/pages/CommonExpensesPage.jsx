@@ -79,16 +79,12 @@ export default function CommonExpensesPage() {
       const [ruleResponse, companyResponse, categoryResponse, allocationResponse] = await Promise.all([
         api.get('/common-expenses/rules'),
         api.get('/companies?limit=100'),
-        api.get('/account-categories?limit=100&isActive=true'),
+        api.get('/common-expenses/categories'),
         api.get('/common-expenses/allocations?limit=50')
       ]);
       const loadedRules = payload(ruleResponse);
       const loadedCompanies = payload(companyResponse).filter((company) => company.isActive !== false);
-      const loadedExpenseCategories = payload(categoryResponse).filter((category) =>
-        ['operating_expense', 'other_expense'].includes(category.statementGroup)
-        && !['OPEX', 'OEXP'].includes(String(category.code || '').toUpperCase())
-        && !['DISCOUNT', 'VAT', 'SSCL'].includes(String(category.name || '').trim().toUpperCase())
-      );
+      const loadedExpenseCategories = payload(categoryResponse);
       const subCompanyPairs = await Promise.all(loadedCompanies.map(async (company) => {
         const response = await api.get(`/companies/${company._id}/sb-classes`);
         return [company._id, payload(response).filter((subCompany) => subCompany.isActive !== false)];
@@ -161,6 +157,7 @@ export default function CommonExpensesPage() {
         financialYear: String(postingDate.getFullYear()),
         month: postingDate.getMonth() + 1,
         type: form.type,
+        accountCategory: form.accountCategory,
         amount: form.amount,
         expectedRuleUpdatedAt: selectedRule.updatedAt
       });

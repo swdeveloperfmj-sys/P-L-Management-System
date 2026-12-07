@@ -12,6 +12,28 @@ import { asyncRoute, fail, ok, pagination } from '../utils/api.js';
 
 const router = express.Router();
 const amountPattern = /^-?\d{1,14}(?:\.\d{1,2})?$/;
+const allowedExpenseCategoryNames = new Set([
+  'Audit Expenses', 'Cleaning & Janitorial Expenses', 'Electricity', 'Computer Maintenance',
+  'Office Equipment Repair & Maint', 'Office Equipmentt Maintenance', 'Office /Shoroom Maintenance',
+  'Rent Expenses', 'Security Charges', 'Water Charges', 'Subscription and Renewal Fees',
+  'Legal Fees & Stamp Duty', 'Audit expenses', 'Consultancy Fees', 'Advertisement - Recrruitment',
+  'Training &  Accommodation', 'Secratarial Charges', 'Bank Commission & Charges',
+  'Advertisement & Sales Promotion', 'Packing Materials', 'Vehicle License & Insurance',
+  'Vehicle Maintenance - Fuel', 'Vehicle Maintenance - Services', 'Sales Expenses', 'Transport'
+].map(normalizeCategoryName));
+
+router.get('/categories', asyncRoute(async (_req, res) => {
+  const categories = await AccountCategory.find({
+    isActive: true,
+    statementGroup: { $in: ['operating_expense', 'other_expense'] }
+  }).select('name code statementGroup sortOrder').sort('sortOrder name').lean();
+  const uniqueCategories = new Map();
+  for (const category of categories) {
+    const key = normalizeCategoryName(category.name);
+    if (allowedExpenseCategoryNames.has(key) && !uniqueCategories.has(key)) uniqueCategories.set(key, category);
+  }
+  return ok(res, [...uniqueCategories.values()]);
+}));
 
 router.get('/rules', asyncRoute(async (_req, res) => {
   const rules = await CommonExpenseRule.find().populate('rows.company rows.sbClass').sort('mainLocation').lean();
@@ -76,13 +98,13 @@ router.post('/allocate', asyncRoute(async (req, res) => {
     AccountCategory.findOne({
       _id: accountCategoryId,
       isActive: true,
-      statementGroup: { $in: ['operating_expense', 'other_expense'] },
-      code: { $nin: ['OPEX', 'OEXP'] },
-      name: { $nin: ['DISCOUNT', 'VAT', 'SSCL'] }
+      statementGroup: { $in: ['operating_expense', 'other_expense'] }
     }).select('name code statementGroup isActive')
   ]);
   if (!rule || !rule.rows.length) throw fail(400, `No allocation rules are configured for ${mainLocation}.`);
-  if (!category) throw fail(400, 'Choose an active P&L expense category.');
+  if (!category || !allowedExpenseCategoryNames.has(normalizeCategoryName(category.name))) {
+    throw fail(400, 'Choose an expense category from the P&L list.');
+  }
   if (req.body.expectedRuleUpdatedAt && new Date(req.body.expectedRuleUpdatedAt).getTime() !== new Date(rule.updatedAt).getTime()) {
     throw fail(409, 'Allocation percentages changed after the preview. Review the latest percentages and try again.');
   }
@@ -206,6 +228,10 @@ function normalizeLocation(value) {
   const mainLocation = String(value || '').trim().toUpperCase();
   if (!/^[A-Z0-9][A-Z0-9 _/-]{0,59}$/.test(mainLocation)) throw fail(400, 'Enter a valid main location.');
   return mainLocation;
+}
+
+function normalizeCategoryName(value) {
+  return String(value ?? '').replace(/[^A-Za-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 function validateRuleRows(value) {
