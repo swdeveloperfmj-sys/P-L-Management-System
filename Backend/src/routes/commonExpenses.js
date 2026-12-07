@@ -62,19 +62,27 @@ router.post('/allocate', asyncRoute(async (req, res) => {
   const month = Number(req.body.month);
   const type = String(req.body.type || '');
   const amount = String(req.body.amount ?? '').trim();
+  const accountCategoryId = String(req.body.accountCategory || '');
   const remarks = '';
   if (!/^(?:\d{4}|\d{4}[-/]\d{2,4})$/.test(financialYear)) throw fail(400, 'Financial year format must be YYYY or YYYY-YY.');
   if (!Number.isInteger(month) || month < 1 || month > 12) throw fail(400, 'Month must be between 1 and 12.');
   if (!['accrual', 'actual'].includes(type)) throw fail(400, 'Choose Predicted or Actual.');
   if (!amountPattern.test(amount)) throw fail(400, 'Amount must have up to two decimal places.');
+  if (!mongoose.isValidObjectId(accountCategoryId)) throw fail(400, 'Choose a P&L expense category.');
   if (await FinancialPeriod.exists({ financialYear, month, isClosed: true })) throw fail(409, 'This financial period is closed. Reopen it before adding allocations.');
 
   const [rule, category] = await Promise.all([
     CommonExpenseRule.findOne({ mainLocation }).populate('rows.company rows.sbClass'),
-    AccountCategory.findOne({ name: /^Shared Expenses$/i, statementGroup: 'operating_expense', isActive: true }).select('name code statementGroup isActive')
+    AccountCategory.findOne({
+      _id: accountCategoryId,
+      isActive: true,
+      statementGroup: { $in: ['operating_expense', 'other_expense'] },
+      code: { $nin: ['OPEX', 'OEXP'] },
+      name: { $nin: ['DISCOUNT', 'VAT', 'SSCL'] }
+    }).select('name code statementGroup isActive')
   ]);
   if (!rule || !rule.rows.length) throw fail(400, `No allocation rules are configured for ${mainLocation}.`);
-  if (!category) throw fail(409, 'The Shared Expenses category is missing. Run the Backend seed command to add it.');
+  if (!category) throw fail(400, 'Choose an active P&L expense category.');
   if (req.body.expectedRuleUpdatedAt && new Date(req.body.expectedRuleUpdatedAt).getTime() !== new Date(rule.updatedAt).getTime()) {
     throw fail(409, 'Allocation percentages changed after the preview. Review the latest percentages and try again.');
   }

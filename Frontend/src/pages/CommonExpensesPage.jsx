@@ -43,13 +43,14 @@ export default function CommonExpensesPage() {
   const { currency } = useSettings();
   const [rules, setRules] = useState([]);
   const [companies, setCompanies] = useState([]);
+  const [expenseCategories, setExpenseCategories] = useState([]);
   const [subCompaniesByCompany, setSubCompaniesByCompany] = useState({});
   const [allocations, setAllocations] = useState([]);
   const [selectedLocation, setSelectedLocation] = useState('');
   const [creatingLocation, setCreatingLocation] = useState(false);
   const [newLocation, setNewLocation] = useState('');
   const [draftRows, setDraftRows] = useState([]);
-  const [form, setForm] = useState({ type: 'actual', amount: '' });
+  const [form, setForm] = useState({ type: 'actual', accountCategory: '', amount: '' });
   const [loading, setLoading] = useState(true);
   const [savingRules, setSavingRules] = useState(false);
   const [posting, setPosting] = useState(false);
@@ -67,26 +68,34 @@ export default function CommonExpensesPage() {
     && draftRows.every((row) => row.company && (row.sbClass || row.companyWide) && row.percentage !== '');
   const amountCents = moneyPattern.test(form.amount) ? centsFromAmount(form.amount) : null;
   const previewRows = selectedRule && amountCents !== null ? splitPreview(amountCents, selectedRule.rows) : [];
+  const selectedCategory = expenseCategories.find((category) => idOf(category) === form.accountCategory);
   const rulesNeedTargets = rules.some((rule) => rule.rows?.some((row) => !idOf(row.sbClass) && !row.companyWide));
   const canPost = Boolean(selectedRule && selectedRule.rows.length && selectedRule.rows.every((row) => idOf(row.sbClass) || row.companyWide)
     && selectedRule.rows.reduce((total, row) => total + basisPoints(row.percentage), 0) === 10000
-    && form.amount && amountCents !== null && form.type);
+    && form.accountCategory && form.amount && amountCents !== null && form.type);
 
   const load = async () => {
     try {
-      const [ruleResponse, companyResponse, allocationResponse] = await Promise.all([
+      const [ruleResponse, companyResponse, categoryResponse, allocationResponse] = await Promise.all([
         api.get('/common-expenses/rules'),
         api.get('/companies?limit=100'),
+        api.get('/account-categories?limit=100&isActive=true'),
         api.get('/common-expenses/allocations?limit=50')
       ]);
       const loadedRules = payload(ruleResponse);
       const loadedCompanies = payload(companyResponse).filter((company) => company.isActive !== false);
+      const loadedExpenseCategories = payload(categoryResponse).filter((category) =>
+        ['operating_expense', 'other_expense'].includes(category.statementGroup)
+        && !['OPEX', 'OEXP'].includes(String(category.code || '').toUpperCase())
+        && !['DISCOUNT', 'VAT', 'SSCL'].includes(String(category.name || '').trim().toUpperCase())
+      );
       const subCompanyPairs = await Promise.all(loadedCompanies.map(async (company) => {
         const response = await api.get(`/companies/${company._id}/sb-classes`);
         return [company._id, payload(response).filter((subCompany) => subCompany.isActive !== false)];
       }));
       setRules(loadedRules);
       setCompanies(loadedCompanies);
+      setExpenseCategories(loadedExpenseCategories);
       setSubCompaniesByCompany(Object.fromEntries(subCompanyPairs));
       setAllocations(payload(allocationResponse));
       if (!selectedLocation && loadedRules.length) setSelectedLocation(loadedRules[0].mainLocation);
@@ -227,15 +236,16 @@ export default function CommonExpensesPage() {
       </Panel>
 
       <Panel className="mb-4 overflow-hidden">
-        <div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-semibold text-ink">Allocate common expense</h2><p className="mt-1 text-xs text-slate-400">The source amount is split across the saved company and sub-company percentages.</p></div>
-        <div className="grid gap-4 p-5 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="border-b border-slate-100 px-5 py-4"><h2 className="text-sm font-semibold text-ink">Allocate common expense</h2><p className="mt-1 text-xs text-slate-400">Choose its P&amp;L category, then split the amount across the saved company and sub-company percentages.</p></div>
+        <div className="grid gap-4 p-5 sm:grid-cols-2 xl:grid-cols-4">
           <Select label="Main location" value={selectedLocation} onChange={(event) => changeLocation(event.target.value)} options={rules.map((rule) => ({ value: rule.mainLocation, label: rule.mainLocation }))} placeholder="Select location"/>
+          <Select label="P&L expense category" value={form.accountCategory} onChange={(event) => setForm((current) => ({ ...current, accountCategory: event.target.value }))} options={expenseCategories.map((category) => ({ value: idOf(category), label: category.name }))} placeholder="Select expense category" disabled={!expenseCategories.length}/>
           <Select label="Entry type" value={form.type} onChange={(event) => setForm((current) => ({ ...current, type: event.target.value }))} options={[{ value: 'actual', label: 'Actual' }, { value: 'accrual', label: 'Predicted' }]}/>
           <Input label={`Total amount (${currency})`} value={form.amount} onChange={(event) => setForm((current) => ({ ...current, amount: event.target.value }))} inputMode="decimal" placeholder="0.00" hint="The total is split to the nearest cent."/>
         </div>
-        <p className="px-5 pb-4 text-xs text-slate-400">Posting period and category are automatic: current month, Shared Expenses.</p>
+        <p className="px-5 pb-4 text-xs text-slate-400">Posting period is the current month. Each allocated entry is added to the selected P&amp;L category.</p>
         {selectedRule && amountCents !== null && form.amount !== '' && <div className="border-t border-slate-100 px-5 py-4">
-          <h3 className="mb-3 text-sm font-semibold text-ink">Allocation preview - {selectedRule.mainLocation}</h3>
+          <h3 className="mb-3 text-sm font-semibold text-ink">Allocation preview - {selectedRule.mainLocation}{selectedCategory ? ` · ${selectedCategory.name}` : ''}</h3>
           <div className="overflow-x-auto rounded-lg border border-slate-100"><table className="w-full min-w-[680px] text-sm">
             <thead className="bg-slate-50 text-[11px] uppercase text-slate-400"><tr><th className="px-4 py-2.5 text-left">Sub-company</th><th className="px-4 py-2.5 text-left">Allocated company</th><th className="px-4 py-2.5 text-right">Percentage</th><th className="px-4 py-2.5 text-right">Allocated amount</th></tr></thead>
             <tbody className="divide-y divide-slate-100">{previewRows.map((row, index) => <tr key={`${idOf(row.sbClass) || idOf(row.company)}-${index}`}><td className="px-4 py-2.5 text-slate-600">{row.sbClass?.name || (row.companyWide ? 'Company-wide (no sub-company)' : 'Target not selected')}</td><td className="px-4 py-2.5 text-slate-600">{row.company?.name || 'Company'}</td><td className="px-4 py-2.5 text-right tabular-nums">{formatPercentage(row.percentage)}%</td><td className="px-4 py-2.5 text-right font-medium tabular-nums">{formatMoney(row.amount, currency)}</td></tr>)}</tbody>
