@@ -13,6 +13,7 @@ const ConsolidatePage = lazy(() => import('./pages/ConsolidatePage.jsx'));
 const ImportExportPage = lazy(() => import('./pages/ImportExportPage.jsx'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage.jsx'));
 const CommonExpensesPage = lazy(() => import('./pages/CommonExpensesPage.jsx'));
+const EmployeesPage = lazy(() => import('./pages/EmployeesPage.jsx'));
 
 function NotFound() { return <div className="rounded-xl border border-slate-200 bg-white p-12 text-center"><h1 className="text-xl font-semibold text-ink">Page not found</h1><a className="mt-2 inline-block text-sm text-blue-600" href="/">Return to dashboard</a></div>; }
 function AppContent() {
@@ -24,6 +25,7 @@ function AppContent() {
         <Route path="companies" element={<ResourcePage path="/companies"/>}/>
         <Route path="account-categories" element={<ResourcePage path="/account-categories"/>}/>
         <Route path="common-expenses" element={<CommonExpensesPage/>}/>
+        <Route path="employees" element={<EmployeesPage/>}/>
         <Route path="accounts" element={<Navigate to="/pnl" replace/>}/>
         <Route path="accrual-entry" element={<Navigate to="/pnl" replace/>}/>
         <Route path="actual-entry" element={<Navigate to="/pnl" replace/>}/>

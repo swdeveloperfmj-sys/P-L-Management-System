@@ -8,6 +8,7 @@ import Account from './models/Account.js';
 import AccountCategory from './models/AccountCategory.js';
 import CommonExpenseAllocation from './models/CommonExpenseAllocation.js';
 import CommonExpenseRule from './models/CommonExpenseRule.js';
+import Employee from './models/Employee.js';
 import AccrualEntry from './models/AccrualEntry.js';
 import ActualEntry from './models/ActualEntry.js';
 import { crudRouter } from './routes/crud.js';
@@ -18,6 +19,7 @@ import settingsRouter, { periodRouter } from './routes/settings.js';
 import importsRouter from './routes/imports.js';
 import exportsRouter from './routes/exports.js';
 import commonExpensesRouter from './routes/commonExpenses.js';
+import employeesRouter from './routes/employees.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { optionalUserContext } from './middleware/auth.js';
 import { ok } from './utils/api.js';
@@ -42,7 +44,8 @@ app.use('/api/sb-classes', crudRouter(SBClass, { populate: 'company', searchFiel
     AccrualEntry.exists({ sbClass: sbClass._id }),
     ActualEntry.exists({ sbClass: sbClass._id }),
     CommonExpenseRule.exists({ 'rows.sbClass': sbClass._id }),
-    CommonExpenseAllocation.exists({ 'rows.sbClass': sbClass._id })
+    CommonExpenseAllocation.exists({ 'rows.sbClass': sbClass._id }),
+    Employee.exists({ sbClass: sbClass._id })
   ]);
   if (exists.some(Boolean)) { const error = new Error('This sub-company is referenced by financial records or allocation rules. Deactivate it instead.'); error.status = 409; throw error; }
 } }));
@@ -64,6 +67,7 @@ app.use('/api/import', importsRouter);
 app.use('/api/export', exportsRouter);
 app.use('/api/settings', settingsRouter);
 app.use('/api/common-expenses', commonExpensesRouter);
+app.use('/api/employees', employeesRouter);
 app.use(notFound);
 app.use(errorHandler);
 
