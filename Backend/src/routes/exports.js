@@ -7,6 +7,7 @@ import SBClass from '../models/SBClass.js';
 import Account from '../models/Account.js';
 import AccountCategory from '../models/AccountCategory.js';
 import Employee from '../models/Employee.js';
+import { overlayEmployeeSalaryPeriod } from '../utils/employeeSalaryPeriod.js';
 import { employeeRosterFields } from '../utils/employeeFields.js';
 import mongoose from 'mongoose';
 import { asyncRoute, fail, ok } from '../utils/api.js';
@@ -34,11 +35,16 @@ router.get('/template/:kind', asyncRoute(async (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="${kind}-template.xlsx"`);
   return res.send(buffer);
 }));
-router.get('/employees', asyncRoute(async (_req, res) => {
+router.get('/employees', asyncRoute(async (req, res) => {
   const employees = await Employee.find({ isActive: true })
     .populate('company sbClass', 'name')
     .sort({ sortOrder: 1, name: 1 })
     .lean();
+  const year = String(req.query.financialYear || '');
+  const month = Number(req.query.month);
+  const periodEmployees = /^\d{4}$/.test(year) && Number.isInteger(month) && month >= 1 && month <= 12
+    ? await overlayEmployeeSalaryPeriod(employees, Number(year), month)
+    : employees;
   const fields = employeeRosterFields.flatMap((field) => field.key === 'name'
     ? [field, { key: 'department', label: 'Department', type: 'text' }]
     : field.key === 'bra2'
@@ -50,7 +56,7 @@ router.get('/employees', asyncRoute(async (_req, res) => {
   );
   const worksheet = XLSX.utils.aoa_to_sheet([
     fields.map((field) => field.label),
-    ...employees.map((employee) => fields.map((field) => {
+    ...periodEmployees.map((employee) => fields.map((field) => {
       const value = field.key === 'basicBraTotal'
         ? ['basicSalary', 'bra1', 'bra2'].reduce((total, key) => total + (Number(employee[key]?.toString?.() ?? employee[key]) || 0), 0)
         : field.key === 'company' ? employee.company?.name

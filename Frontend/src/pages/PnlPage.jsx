@@ -12,6 +12,13 @@ import { monthEndDate, monthStartDate, periodFromDate, periodRangeParams, sameMo
 
 const monthOptions = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const genericBucketCodes = new Set(['REV', 'COS', 'OPEX', 'OINC', 'OEXP']);
+const payrollCategoryMappings = [
+  { valueKey: 'epf12', categoryNames: ['epf12'] },
+  { valueKey: 'etf3', categoryNames: ['etf3', 'epf3'] },
+  { valueKey: 'overtime', categoryNames: ['overtime'] },
+  { valueKey: 'staffAllowance', categoryNames: ['staffallowance'] }
+];
+const normalizedCategoryName = (value) => String(value || '').toLocaleLowerCase('en').replace(/[^a-z0-9]/g, '');
 
 function currentMonthRange() {
   const now = new Date();
@@ -53,6 +60,8 @@ export default function PnlPage() {
   const [details, setDetails] = useState({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [salarySummaryLoading, setSalarySummaryLoading] = useState(false);
+  const [salarySummary, setSalarySummary] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const locked = Boolean(lockedFilters);
   const entryCategories = useMemo(() => categories.filter((category) => !genericBucketCodes.has(String(category.code || '').toUpperCase())), [categories]);
@@ -108,6 +117,39 @@ export default function PnlPage() {
     return () => { active = false; };
   }, [lockedFilters, entryCategories, refreshKey]);
 
+  useEffect(() => {
+    if (!lockedFilters || !entryPeriod || !data || loading) {
+      setSalarySummaryLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setSalarySummaryLoading(true);
+    api.get('/employees/pnl-summary', { params: {
+      financialYear: entryPeriod.financialYear,
+      month: entryPeriod.month,
+      company: lockedFilters.company,
+      sbClass: lockedFilters.sbClass
+    } })
+      .then((response) => {
+        if (!active) return;
+        const summary = payload(response);
+        setSalarySummary(summary);
+        if (!summary.hasPayrollData) return;
+        setValues((current) => {
+          const next = { ...current };
+          for (const mapping of payrollCategoryMappings) {
+            const category = entryCategories.find((item) => mapping.categoryNames.includes(normalizedCategoryName(item.name)));
+            if (!category) continue;
+            next[category._id] = { ...(current[category._id] || {}), actual: summary.values?.[mapping.valueKey] ?? '0.00' };
+          }
+          return next;
+        });
+      })
+      .catch((error) => { if (active) { setSalarySummary(null); toast.error(error.userMessage || 'Could not load employee salary totals for this period.'); } })
+      .finally(() => { if (active) setSalarySummaryLoading(false); });
+    return () => { active = false; };
+  }, [lockedFilters, entryPeriod, data, loading, entryCategories, refreshKey]);
+
   const updateFilter = (field) => (event) => {
     const value = event.target.value;
     if (field === 'company') {
@@ -133,6 +175,7 @@ export default function PnlPage() {
     setEntryPeriod(sameMonth(filters.dateFrom, filters.dateTo) ? periodFromDate(filters.dateFrom) : null);
     setData(null);
     setValues({});
+    setSalarySummary(null);
     setLockedFilters({ ...filters, ...periodParams });
   };
   const unlockDetails = () => {
@@ -142,11 +185,13 @@ export default function PnlPage() {
     setValues({});
     setExpanded({});
     setDetails({});
+    setSalarySummary(null);
   };
 
   const saveStatement = async () => {
     if (!lockedFilters) return;
     if (!entryPeriod) return toast.error('To edit P&L values, choose a date range within one month.');
+    if (salarySummaryLoading) return;
     for (const category of entryCategories) {
       const entry = values[category._id] || {};
       for (const type of ['accrual', 'actual']) {
@@ -259,20 +304,20 @@ export default function PnlPage() {
     {!locked ? <Panel><EmptyState title="Choose and lock a reporting period" description="Select the company and sub-company, choose From and To dates, then click Lock details to load the P&L statement."/></Panel> : <>
       {entryPeriod ? <Panel className="no-print mb-4 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-          <div><h2 className="text-sm font-semibold text-ink">Enter P&amp;L values for {lockedPeriodLabel}</h2><p className="mt-1 text-xs text-slate-400">This range is within one month. Predicted and Actual values are saved for the full month.</p></div>
+          <div><h2 className="text-sm font-semibold text-ink">Enter P&amp;L values for {lockedPeriodLabel}</h2><p className="mt-1 text-xs text-slate-400">Actual E.P.F 12%, E.T.F 3%, Over Time and Staff Allowance load from Employee Register. Predicted values stay separate.{salarySummaryLoading ? ' Loading salary totals…' : salarySummary?.hasPayrollData ? ` Loaded totals for ${salarySummary.employeesWithSalary} employees.` : salarySummary?.employees ? ' No salary amounts for this month; existing values stay unchanged.' : salarySummary ? ' No matching employees; existing values stay unchanged.' : ''}</p></div>
         </div>
         {!entryCategories.length ? <EmptyState title="P&L fields are not set up" description="Run npm run seed from the project folder to add the workbook P&L lines."/> : <div className="overflow-x-auto">
           <table className="w-full min-w-[620px] text-sm">
             <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500"><tr><th className="w-[55%] px-5 py-3 text-left">P&L field</th><th className="px-5 py-3 text-center">Predicted ({currency})</th><th className="px-5 py-3 text-center">Actual ({currency})</th></tr></thead>
             <tbody className="divide-y divide-slate-100">{entryCategories.map((category) => <tr key={category._id} className="hover:bg-slate-50/60">
               <td className="px-5 py-2.5 text-slate-600">{category.name}</td>
-              {['accrual', 'actual'].map((type) => <td key={type} className="px-5 py-2"><input type="text" inputMode="decimal" data-pnl-entry-input onKeyDown={focusNextEntryField} value={values[category._id]?.[type] ?? ''} onChange={updateValue(category._id, type)} placeholder="0.00" aria-label={`${category.name} ${type === 'accrual' ? 'Predicted' : 'Actual'} amount`} disabled={loading || saving || !data} className="mx-auto w-full max-w-[220px] rounded-md border border-slate-200 bg-white px-3 py-2 text-right tabular-nums placeholder:text-slate-300 focus:border-blue-400 focus:outline-none disabled:bg-slate-50"/></td>)}
+              {['accrual', 'actual'].map((type) => <td key={type} className="px-5 py-2"><input type="text" inputMode="decimal" data-pnl-entry-input onKeyDown={focusNextEntryField} value={values[category._id]?.[type] ?? ''} onChange={updateValue(category._id, type)} placeholder="0.00" aria-label={`${category.name} ${type === 'accrual' ? 'Predicted' : 'Actual'} amount`} disabled={loading || saving || salarySummaryLoading || !data} className="mx-auto w-full max-w-[220px] rounded-md border border-slate-200 bg-white px-3 py-2 text-right tabular-nums placeholder:text-slate-300 focus:border-blue-400 focus:outline-none disabled:bg-slate-50"/></td>)}
             </tr>)}</tbody>
           </table>
         </div>}
         <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-3 text-xs text-slate-400">Leave a line empty when there is no amount. Cost and expense amounts are entered as positive values; credits can be negative.</div>
         <div className="flex justify-end border-t border-slate-100 px-5 py-4">
-          <Button onClick={saveStatement} disabled={saving || loading || !data || !entryCategories.length}>{saving ? 'SAVING...' : 'SAVE'}</Button>
+          <Button onClick={saveStatement} disabled={saving || loading || salarySummaryLoading || !data || !entryCategories.length}>{saving ? 'SAVING...' : 'SAVE'}</Button>
         </div>
       </Panel> : <Panel className="no-print mb-4 p-4"><h2 className="text-sm font-semibold text-ink">Multi-month report - read only</h2><p className="mt-1 text-sm text-slate-500">This range covers more than one month, so it can be viewed and exported but not saved as one monthly entry. To edit values, unlock and choose dates within the same month.</p></Panel>}
 
