@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, FileUp, Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, payload } from '../lib/api.js';
-import { Button, EmptyState, Input, Loading, Modal, Panel, SearchBox, Select } from '../components/Ui.jsx';
+import { Button, EmptyState, Loading, Panel, SearchBox, Select } from '../components/Ui.jsx';
 
 const employeeDataColumns = [
   { key: 'employeeNo', label: 'No.', kind: 'text', width: 80 },
@@ -68,7 +68,6 @@ const basicBraTotalColumn = { key: 'basicBraTotal', kind: 'calculatedAmount', wi
 const employeeRegisterColumns = employeeColumns
   .filter((field) => field.key !== 'employeeNo')
   .flatMap((field) => field.key === 'bra2' ? [field, basicBraTotalColumn] : [field]);
-const employeePreviewColumns = employeeDataColumns.flatMap((field) => field.key === 'bra2' ? [field, basicBraTotalColumn] : [field]);
 const employeeColumnWidthsStorageKey = 'ledgerly.employeeRegister.columnWidths.v1';
 const defaultEmployeeColumnWidth = (field) => Math.round((field.width || 124) * 0.78);
 const clampEmployeeColumnWidth = (width) => Math.max(56, Math.min(800, Math.round(width)));
@@ -138,10 +137,6 @@ function EmployeeRegister({ companies }) {
   const [bulkSubCompany, setBulkSubCompany] = useState('');
   const [assigning, setAssigning] = useState(false);
   const [saveStates, setSaveStates] = useState({});
-  const [employeeFile, setEmployeeFile] = useState(null);
-  const [employeePreview, setEmployeePreview] = useState(null);
-  const [previewingEmployees, setPreviewingEmployees] = useState(false);
-  const [importingEmployees, setImportingEmployees] = useState(false);
   const [deletingEmployee, setDeletingEmployee] = useState('');
   const timerRef = useRef(new Map());
   const savingRef = useRef(new Set());
@@ -203,7 +198,7 @@ function EmployeeRegister({ companies }) {
     return employees.filter((employee) => {
       if (unassignedOnly && employee.sbClass) return false;
       if (!query) return true;
-      return [...employeeDataColumns.map(({ key }) => valueOf(employee[key])), employee.company?.name, employee.sbClass?.name]
+      return [employee.employeeNo, employee.name]
         .some((value) => String(value || '').toLocaleLowerCase('en').includes(query));
     });
   }, [employees, search, unassignedOnly]);
@@ -216,7 +211,6 @@ function EmployeeRegister({ companies }) {
     }
     return [...groups.entries()].map(([department, rows]) => ({ department, rows }));
   }, [employees]);
-  const readyEmployeeRows = useMemo(() => employeePreview?.rows?.filter((row) => !row.duplicate) || [], [employeePreview]);
   const hasUnfinishedChanges = employees.some((row) => row._draft)
     || Object.values(saveStates).some((status) => ['pending', 'saving', 'draft', 'incomplete', 'error'].includes(status));
   const employeeTableWidth = employeeRegisterColumns.reduce((sum, field) => sum + (columnWidths[field.key] || defaultEmployeeColumnWidth(field)), 104);
@@ -407,27 +401,6 @@ function EmployeeRegister({ companies }) {
     finally { setDeletingEmployee(''); }
   };
 
-  const previewEmployeeFile = async () => {
-    if (!employeeFile) return toast.error('Choose the employee Excel file first.');
-    if (employeesRef.current.some((row) => row._draft)) return toast.error('Finish or remove the inserted draft rows before importing a roster.');
-    const form = new FormData(); form.append('file', employeeFile);
-    setPreviewingEmployees(true);
-    try { setEmployeePreview(payload(await api.post('/employees/import/preview', form))); }
-    catch (error) { toast.error(error.userMessage); }
-    finally { setPreviewingEmployees(false); }
-  };
-
-  const importEmployees = async () => {
-    if (!readyEmployeeRows.length) return;
-    setImportingEmployees(true);
-    try {
-      const result = payload(await api.post('/employees/import/confirm', { rows: readyEmployeeRows }));
-      toast.success(`${result.imported} employees imported. Assign them to sub-companies before importing salaries.`);
-      setEmployeePreview(null); setEmployeeFile(null); setRefreshKey((value) => value + 1);
-    } catch (error) { toast.error(error.userMessage); }
-    finally { setImportingEmployees(false); }
-  };
-
   const changeCompany = (row, value) => {
     updateRow(keyOf(row), { company: value, sbClass: '' });
     ensureSubCompanies(value).catch((error) => toast.error(error.userMessage));
@@ -437,18 +410,10 @@ function EmployeeRegister({ companies }) {
   const companyOptions = companies.map((company) => ({ value: company._id, label: company.name }));
 
   return <>
-    <input id="employee-excel-file" type="file" accept=".xls,.xlsx" className="hidden" onChange={(event) => { setEmployeeFile(event.target.files?.[0] || null); setEmployeePreview(null); event.target.value = ''; }}/>
-    <Panel className="mb-4 p-4">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-        <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-end"><SearchBox value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search employees..."/><label className="flex h-10 items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={unassignedOnly} onChange={(event) => setUnassignedOnly(event.target.checked)} className="rounded border-slate-300 text-blue-600"/>Show employees without a sub-company</label></div>
-        <div className="flex flex-wrap items-center gap-2">{employeeFile && <span className="max-w-56 truncate text-xs text-slate-500">{employeeFile.name}</span>}<Button variant="outline" onClick={() => document.getElementById('employee-excel-file')?.click()}><FileUp size={15}/>{employeeFile ? 'Change roster file' : 'Select Excel roster'}</Button><Button onClick={previewEmployeeFile} disabled={!employeeFile || previewingEmployees}>{previewingEmployees ? 'Reading...' : 'Preview import'}</Button></div>
-      </div>
-    </Panel>
-
     {selected.length > 0 && <Panel className="mb-4 p-4"><div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_1fr_1fr_auto] sm:items-end"><div className="pb-2 text-sm font-medium text-slate-700">{selected.length} selected</div><Select label="Company" value={bulkCompany} onChange={(event) => { setBulkCompany(event.target.value); setBulkSubCompany(''); ensureSubCompanies(event.target.value).catch((error) => toast.error(error.userMessage)); }} options={companyOptions} placeholder="Choose company"/><Select label="Sub-company" value={bulkSubCompany} onChange={(event) => setBulkSubCompany(event.target.value)} options={(subCompanies[bulkCompany] || []).map((row) => ({ value: row._id, label: row.name }))} placeholder={bulkCompany ? 'Choose sub-company' : 'Choose company first'} disabled={!bulkCompany}/><Button onClick={assignSelected} disabled={assigning || !bulkCompany || !bulkSubCompany}>{assigning ? 'Assigning...' : 'Assign selected'}</Button></div></Panel>}
 
     <Panel className="overflow-hidden">
-      <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3"><div><h2 className="text-sm font-semibold text-ink">Employee register</h2><p className="mt-0.5 text-xs text-slate-400">{visibleEmployees.length} shown · changes save automatically</p></div><Button variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={hasUnfinishedChanges}>Refresh</Button></div>
+      <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"><div><h2 className="text-sm font-semibold text-ink">Employee register</h2><p className="mt-0.5 text-xs text-slate-400">{visibleEmployees.length} shown · changes save automatically</p></div><div className="flex items-center gap-2"><SearchBox value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by employee no. or name..."/><Button variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={hasUnfinishedChanges}>Refresh</Button></div></div>
       {loading ? <Loading label="Loading employees"/> : <div className="overflow-x-auto bg-white">
         <table className="table-fixed border-collapse bg-white text-left text-sm" style={{ width: `${employeeTableWidth}px`, minWidth: `${employeeTableWidth}px`, backgroundColor: '#fff', color: '#111827', borderCollapse: 'collapse', borderSpacing: 0 }}>
           <thead className="bg-white text-[10px] uppercase tracking-wide text-slate-900" style={{ backgroundColor: '#fff', color: '#111827' }}>
@@ -477,7 +442,7 @@ function EmployeeRegister({ companies }) {
                 <td className="border border-slate-300 px-2 py-1 text-center"><button title={employee._draft ? 'Remove draft row' : 'Delete employee'} aria-label={employee._draft ? 'Remove draft row' : 'Delete employee'} disabled={disabled} onClick={() => deleteEmployee(employee)} className="rounded p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"><Trash2 size={14}/></button></td>
               </tr>;
             })}
-            {visibleEmployees.length === 0 && <tr><td colSpan={employeeRegisterColumns.length + 2} className="border border-black px-4 py-8 text-center text-sm text-slate-500">{search || unassignedOnly ? 'No employees match this view.' : 'No employees yet. Add a row below or import the roster spreadsheet.'}</td></tr>}
+            {visibleEmployees.length === 0 && <tr><td colSpan={employeeRegisterColumns.length + 2} className="border border-black px-4 py-8 text-center text-sm text-slate-500">{search || unassignedOnly ? 'No employees match this view.' : 'No employees yet. Add a row below.'}</td></tr>}
           </tbody>
           {!loading && <tfoot className="bg-slate-100 font-semibold text-slate-700">
             {departmentTotals.map(({ department, rows }) => <tr key={`department-total-${department}`}>
@@ -507,12 +472,6 @@ function EmployeeRegister({ companies }) {
       </div>}
     </Panel>
 
-    {employeePreview && <Modal title="Review employee roster" onClose={() => { setEmployeePreview(null); setEmployeeFile(null); }} wide>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm"><span className="font-medium text-slate-700">{employeePreview.fileName} · {employeePreview.rowCount} employee rows</span><span className="text-xs text-slate-500">{readyEmployeeRows.length} new · {employeePreview.rowCount - readyEmployeeRows.length} duplicate rows skipped</span></div>
-      <p className="mb-3 rounded-lg bg-blue-50 px-3 py-2 text-xs leading-5 text-blue-800">Preview includes the worksheet fields, salary breakdowns and bank details. Company and sub-company are assigned in the app after import.</p>
-      <div className="max-h-[58vh] overflow-auto rounded-lg border border-slate-100"><table className="w-full min-w-[7400px] table-fixed text-left text-xs"><thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wide text-slate-400"><tr>{employeePreviewColumns.map((field) => <th key={field.key} style={{ width: field.width || 124 }} className="px-2.5 py-2">{field.label}</th>)}<th className="w-36 px-2.5 py-2">Import</th></tr></thead><tbody className="divide-y divide-slate-100">{employeePreview.rows.map((row, index) => <tr key={`${row.epfNo}-${index}`} className={row.duplicate ? 'bg-amber-50/50 text-slate-400' : 'text-slate-600'}>{employeePreviewColumns.map((field) => <td key={field.key} className="truncate px-2.5 py-2" title={String(field.kind === 'calculatedAmount' ? basicBraTotal(row) : valueOf(row[field.key]) || '')}>{field.kind === 'calculatedAmount' ? displayTotal(basicBraTotal(row), 'amount') : valueOf(row[field.key]) || '—'}</td>)}<td className="px-2.5 py-2">{row.duplicate ? 'Skip duplicate' : 'New'}</td></tr>)}</tbody></table></div>
-      <div className="mt-4 flex justify-end gap-2"><Button variant="outline" onClick={() => { setEmployeePreview(null); setEmployeeFile(null); }}>Cancel</Button><Button onClick={importEmployees} disabled={!readyEmployeeRows.length || importingEmployees}><Check size={15}/>{importingEmployees ? 'Importing...' : `Import ${readyEmployeeRows.length} employees`}</Button></div>
-    </Modal>}
   </>;
 }
 
