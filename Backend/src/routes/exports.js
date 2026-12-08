@@ -6,6 +6,8 @@ import Company from '../models/Company.js';
 import SBClass from '../models/SBClass.js';
 import Account from '../models/Account.js';
 import AccountCategory from '../models/AccountCategory.js';
+import Employee from '../models/Employee.js';
+import { employeeRosterFields } from '../utils/employeeFields.js';
 import mongoose from 'mongoose';
 import { asyncRoute, fail, ok } from '../utils/api.js';
 import { buildPnlRows } from '../utils/pnl-template.js';
@@ -30,6 +32,41 @@ router.get('/template/:kind', asyncRoute(async (req, res) => {
   const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="${kind}-template.xlsx"`);
+  return res.send(buffer);
+}));
+router.get('/employees', asyncRoute(async (_req, res) => {
+  const employees = await Employee.find({ isActive: true })
+    .populate('company sbClass', 'name')
+    .sort({ sortOrder: 1, name: 1 })
+    .lean();
+  const fields = employeeRosterFields.flatMap((field) => field.key === 'name'
+    ? [field, { key: 'department', label: 'Department', type: 'text' }]
+    : field.key === 'bra2'
+      ? [field, { key: 'basicBraTotal', label: 'Basic + BRA 1 + BRA 2', type: 'amount' }]
+      : [field]);
+  fields.push(
+    { key: 'company', label: 'Company', type: 'text' },
+    { key: 'sbClass', label: 'Sub-company', type: 'text' }
+  );
+  const worksheet = XLSX.utils.aoa_to_sheet([
+    fields.map((field) => field.label),
+    ...employees.map((employee) => fields.map((field) => {
+      const value = field.key === 'basicBraTotal'
+        ? ['basicSalary', 'bra1', 'bra2'].reduce((total, key) => total + (Number(employee[key]?.toString?.() ?? employee[key]) || 0), 0)
+        : field.key === 'company' ? employee.company?.name
+          : field.key === 'sbClass' ? employee.sbClass?.name
+            : employee[field.key];
+      if (value == null || value === '') return '';
+      if (field.type === 'amount' || field.type === 'quantity') return Number(value.toString?.() ?? value);
+      return String(value);
+    }))
+  ]);
+  worksheet['!cols'] = fields.map((field) => ({ wch: Math.min(32, Math.max(14, field.label.length + 3)) }));
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Employees');
+  const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="employee-register.xlsx"');
   return res.send(buffer);
 }));
 router.get('/pnl-comparison', asyncRoute(async (req, res) => {
