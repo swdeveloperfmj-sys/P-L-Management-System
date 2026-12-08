@@ -687,13 +687,17 @@ function EmployeeRegister({ companies }) {
             {visibleEmployees.length === 0 && <tr><td colSpan={employeeRegisterColumns.length + 2} className="border-r border-b border-slate-300 px-4 py-8 text-center text-sm text-slate-500">{search || unassignedOnly ? 'No employees match this view.' : 'No employees yet. Add a row below.'}</td></tr>}
           </tbody>
           {!loading && <tfoot className="bg-slate-100 font-semibold text-slate-700">
-            <tr>
-              <td style={stickyCellStyle('selection', 20)} className="sticky left-0 z-20 border-r border-b border-slate-300 border-t-2 border-t-slate-400 bg-slate-100 px-2 py-2"/>
-              {employeeRegisterColumns.map((field) => <td key={`all-employees-total-${field.key}`} style={stickyCellStyle(field.key, 20)} className={`border-r border-b border-t-2 border-slate-300 border-t-slate-400 bg-slate-100 px-2 py-2 text-right tabular-nums ${stickyColumnLeft[field.key] === undefined ? '' : 'z-20'}`}>
-                {field.key === 'name' ? 'Total' : isSummableField(field) ? displayTotal(sumField(employees, field), field.kind) : ''}
+            {[
+              { key: 'marketing', label: 'Marketing total', rows: employees.filter((row) => String(row.department || '').trim().toLocaleLowerCase('en') === 'marketing') },
+              { key: 'finance', label: 'Finance total', rows: employees.filter((row) => String(row.department || '').trim().toLocaleLowerCase('en') === 'finance') },
+              { key: 'all-employees', label: 'Total', rows: employees }
+            ].map((totalRow) => <tr key={totalRow.key}>
+              <td style={stickyCellStyle('selection', 20)} className="sticky left-0 z-20 border-r border-b border-slate-300 bg-slate-100 px-2 py-2"/>
+              {employeeRegisterColumns.map((field) => <td key={`${totalRow.key}-${field.key}`} style={stickyCellStyle(field.key, 20)} className={`border-r border-b border-slate-300 bg-slate-100 px-2 py-2 text-right tabular-nums ${totalRow.key === 'all-employees' ? 'border-t-2 border-t-slate-400' : ''} ${stickyColumnLeft[field.key] === undefined ? '' : 'z-20'}`}>
+                {field.key === 'name' ? totalRow.label : isSummableField(field) ? displayTotal(sumField(totalRow.rows, field), field.kind) : ''}
               </td>)}
-              <td className="border-r border-b border-t-2 border-slate-300 border-t-slate-400 px-2 py-2"/>
-            </tr>
+              <td className={`border-r border-b border-slate-300 px-2 py-2 ${totalRow.key === 'all-employees' ? 'border-t-2 border-t-slate-400' : ''}`}/>
+            </tr>)}
           </tfoot>}
         </table>
       </div>}
