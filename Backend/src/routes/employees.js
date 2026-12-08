@@ -10,13 +10,16 @@ import AccountCategory from '../models/AccountCategory.js';
 import ActualEntry from '../models/ActualEntry.js';
 import AccrualEntry from '../models/AccrualEntry.js';
 import FinancialPeriod from '../models/FinancialPeriod.js';
+import { employeeAmountFields, employeeQuantityFields, employeeRosterFields, employeeTextFields } from '../utils/employeeFields.js';
 import { asyncRoute, fail, ok, pagination } from '../utils/api.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } });
 
 router.get('/', asyncRoute(async (req, res) => {
-  const { page, limit, skip } = pagination(req.query);
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+  const skip = (page - 1) * limit;
   const where = { isActive: true };
   if (req.query.company) where.company = req.query.company;
   if (req.query.sbClass === 'unassigned') where.sbClass = null;
@@ -25,7 +28,7 @@ router.get('/', asyncRoute(async (req, res) => {
     where.$or = ['name', 'epfNo', 'employeeNo', 'department', 'location', 'costCentre', 'designation'].map((field) => ({ [field]: search }));
   }
   const [rows, total] = await Promise.all([
-    Employee.find(where).populate('company sbClass', 'name code').sort('name').skip(skip).limit(limit),
+    Employee.find(where).populate('company sbClass', 'name code').sort({ sortOrder: 1, name: 1 }).skip(skip).limit(limit),
     Employee.countDocuments(where)
   ]);
   return ok(res, rows, { page, limit, total, pages: Math.ceil(total / limit) });
@@ -53,6 +56,19 @@ router.put('/bulk-assignment', asyncRoute(async (req, res) => {
     { $set: assignment }
   );
   return ok(res, { updated: result.modifiedCount, requested: ids.length });
+}));
+
+router.put('/reorder', asyncRoute(async (req, res) => {
+  const ids = req.body.ids;
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 500 || ids.some((id) => !mongooseId(id)) || new Set(ids).size !== ids.length) {
+    throw fail(400, 'Provide up to 500 unique employee ids in the requested order.');
+  }
+  const employees = await Employee.find({ _id: { $in: ids }, isActive: true }).select('_id').lean();
+  if (employees.length !== ids.length) throw fail(409, 'The employee list changed. Refresh it and try again.');
+  await Employee.bulkWrite(ids.map((id, index) => ({
+    updateOne: { filter: { _id: id, isActive: true }, update: { $set: { sortOrder: index } } }
+  })));
+  return ok(res, { reordered: ids.length });
 }));
 
 router.put('/:id', asyncRoute(async (req, res) => {
@@ -300,8 +316,12 @@ async function employeeValues(input = {}) {
     location: text(input.location, 'Location', 120),
     costCentre: text(input.costCentre, 'Cost centre', 120),
     designation: text(input.designation, 'Designation', 180),
+    sortOrder: Number.isFinite(Number(input.sortOrder)) && Number(input.sortOrder) >= 0 ? Number(input.sortOrder) : 0,
     ...(await validateAssignment(input.company, input.sbClass))
   };
+  for (const field of employeeTextFields) values[field.key] = text(input[field.key], field.label, field.maxLength);
+  for (const field of employeeAmountFields) values[field.key] = decimalValue(input[field.key], field.label);
+  for (const field of employeeQuantityFields) values[field.key] = quantityValue(input[field.key], field.label);
   if (!values.epfNo && !values.location && !values.costCentre) {
     throw fail(400, 'Enter an EPF number, location or cost centre so this employee can be identified.');
   }
@@ -334,12 +354,9 @@ function parseEmployeeSheet(sheet) {
   if (headerRowIndex < 0) throw fail(400, 'Could not find the employee columns Name, EPF No, Location, Cost Centre and Designation.');
   const headers = rows[headerRowIndex].map(normalizeHeader);
   const indexOf = (...names) => headers.findIndex((header) => names.includes(header));
-  const employeeNoIndex = indexOf('no', 'employeeno');
-  const epfNoIndex = indexOf('epfno');
-  const locationIndex = indexOf('location');
-  const costCentreIndex = indexOf('costcentre', 'costcenter');
-  const nameIndex = indexOf('name');
-  const designationIndex = indexOf('designation');
+  const fieldIndexes = Object.fromEntries(employeeRosterFields.map((field) => [field.key, field.headers.reduce((found, alias) => found >= 0 ? found : indexOf(alias), -1)]));
+  const employeeNoIndex = fieldIndexes.employeeNo;
+  const nameIndex = fieldIndexes.name;
   const employees = [];
   let department = '';
   for (let rowIndex = headerRowIndex + 1; rowIndex < rows.length; rowIndex += 1) {
@@ -350,15 +367,18 @@ function parseEmployeeSheet(sheet) {
       if (nonEmpty.length === 1 && employeeNoIndex >= 0) department = String(row[employeeNoIndex]).trim();
       continue;
     }
-    employees.push({
-      employeeNo: employeeNoIndex >= 0 ? String(row[employeeNoIndex] ?? '').trim() : '',
-      epfNo: String(row[epfNoIndex] ?? '').trim(),
-      name,
-      department,
-      location: String(row[locationIndex] ?? '').trim(),
-      costCentre: String(row[costCentreIndex] ?? '').trim(),
-      designation: String(row[designationIndex] ?? '').trim()
-    });
+    const employee = { name, department };
+    for (const field of employeeRosterFields) {
+      if (field.key === 'name') continue;
+      const index = fieldIndexes[field.key];
+      const value = index >= 0 ? String(row[index] ?? '').trim() : '';
+      employee[field.key] = field.type === 'amount'
+        ? sourceDecimalValue(value, field.label, rowIndex + 1)
+        : field.type === 'quantity'
+          ? sourceQuantityValue(value, field.label, rowIndex + 1)
+          : text(value, field.label, field.maxLength);
+    }
+    employees.push(employee);
   }
   if (!employees.length) throw fail(400, 'No employee rows were found in the worksheet.');
   if (employees.length > 500) throw fail(400, 'Import no more than 500 employees at a time.');
@@ -366,6 +386,34 @@ function parseEmployeeSheet(sheet) {
     throw fail(400, 'Every employee needs an EPF number, location or cost centre.');
   }
   return employees;
+}
+
+function decimalValue(value, label) {
+  const normalized = String(value ?? '').trim().replace(/[ ,]/g, '');
+  if (!normalized) return null;
+  if (!/^-?\d{1,14}(?:\.\d{1,2})?$/.test(normalized)) throw fail(400, `${label} must be a number with up to two decimal places.`);
+  return mongoose.Types.Decimal128.fromString(normalized);
+}
+
+function quantityValue(value, label) {
+  const normalized = String(value ?? '').trim().replace(/[ ,]/g, '');
+  if (!normalized) return null;
+  if (!/^\d{1,9}(?:\.\d{1,3})?$/.test(normalized)) throw fail(400, `${label} must be a positive number.`);
+  return Number(normalized);
+}
+
+function sourceDecimalValue(value, label, rowNumber) {
+  const normalized = String(value ?? '').trim().replace(/[ ,]/g, '');
+  if (!normalized) return '';
+  if (!/^-?\d{1,14}(?:\.\d{1,2})?$/.test(normalized)) throw fail(400, `Employee row ${rowNumber}: ${label} must be a number with up to two decimal places.`);
+  return normalized;
+}
+
+function sourceQuantityValue(value, label, rowNumber) {
+  const normalized = String(value ?? '').trim().replace(/[ ,]/g, '');
+  if (!normalized) return '';
+  if (!/^\d{1,9}(?:\.\d{1,3})?$/.test(normalized)) throw fail(400, `Employee row ${rowNumber}: ${label} must be a positive number.`);
+  return normalized;
 }
 
 function validateSalaryPeriod(body = {}) {
