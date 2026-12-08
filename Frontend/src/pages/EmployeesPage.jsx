@@ -20,18 +20,18 @@ const employeeDataColumns = [
   { key: 'salaryArrears', label: 'Salary Arrears', kind: 'amount' },
   { key: 'balanceLeaveDays', label: 'Balance Leave Days', kind: 'quantity' },
   { key: 'balanceLeave', label: 'Balance Leave', kind: 'amount' },
-  { key: 'total', label: 'Total', kind: 'amount' },
+  { key: 'total', label: 'Total', kind: 'calculatedAmount' },
   { key: 'noPayDays', label: 'No Pay Days', kind: 'quantity' },
   { key: 'noPayDeductions', label: 'No Pay Deductions', kind: 'amount' },
   { key: 'lateMinute', label: 'Late Minute', kind: 'quantity' },
   { key: 'late', label: 'Late', kind: 'amount' },
-  { key: 'totalForEpf', label: 'Total For E.P.F', kind: 'amount' },
+  { key: 'totalForEpf', label: 'Total For E.P.F', kind: 'calculatedAmount' },
   { key: 'normalOtHours', label: 'Normal OT Hours', kind: 'quantity' },
   { key: 'normalOtAmount', label: 'Normal O.T Amount', kind: 'amount' },
   { key: 'doubleOtHours', label: 'Double OT Hours', kind: 'quantity' },
   { key: 'doubleOtAmount', label: 'Double O.T Amount', kind: 'amount' },
-  { key: 'grossPay', label: 'Gross Pay', kind: 'amount' },
-  { key: 'epf8', label: 'E.P.F 8%', kind: 'amount' },
+  { key: 'grossPay', label: 'Gross Pay', kind: 'calculatedAmount' },
+  { key: 'epf8', label: 'E.P.F 8%', kind: 'calculatedAmount' },
   { key: 'salaryAdvance', label: 'Salary Advance', kind: 'amount' },
   { key: 'festivalAdvance', label: 'Festival Advance', kind: 'amount' },
   { key: 'payeTax', label: 'Paye Tax', kind: 'amount' },
@@ -40,11 +40,11 @@ const employeeDataColumns = [
   { key: 'stampDuty', label: 'Stamp Duty', kind: 'amount' },
   { key: 'personalLoan', label: 'Personal Loan', kind: 'amount' },
   { key: 'otherDeduction', label: 'Other Deduction (Meal) / Staff Purchasing', kind: 'amount', width: 300 },
-  { key: 'totalDeductions', label: 'Total Deductions', kind: 'amount' },
-  { key: 'balancePay', label: 'Balance Pay', kind: 'amount' },
-  { key: 'etf3', label: 'E.T.F 3%', kind: 'amount' },
-  { key: 'epf12', label: 'E.P.F 12%', kind: 'amount' },
-  { key: 'epf20', label: 'E.P.F 20%', kind: 'amount' },
+  { key: 'totalDeductions', label: 'Total Deductions', kind: 'calculatedAmount' },
+  { key: 'balancePay', label: 'Balance Pay', kind: 'calculatedAmount' },
+  { key: 'etf3', label: 'E.T.F 3%', kind: 'calculatedAmount' },
+  { key: 'epf12', label: 'E.P.F 12%', kind: 'calculatedAmount' },
+  { key: 'epf20', label: 'E.P.F 20%', kind: 'calculatedAmount' },
   { key: 'attendance', label: 'Attendance', kind: 'amount' },
   { key: 'grooming', label: 'Grooming', kind: 'amount' },
   { key: 'holidayExtraHr', label: 'Holiday / Extra Hr', kind: 'amount' },
@@ -53,8 +53,8 @@ const employeeDataColumns = [
   { key: 'fuelAllowance', label: 'Fuel Allowance', kind: 'amount' },
   { key: 'special', label: 'Special', kind: 'amount' },
   { key: 'nightAllowance', label: 'Night Allowance', kind: 'amount' },
-  { key: 'totalAllowances', label: 'Total Allowances', kind: 'amount' },
-  { key: 'bankTransferAmount', label: 'Bank Transfer Amount', kind: 'amount' },
+  { key: 'totalAllowances', label: 'Total Allowances', kind: 'calculatedAmount' },
+  { key: 'bankTransferAmount', label: 'Bank Transfer Amount', kind: 'calculatedAmount' },
   { key: 'bank', label: 'Bank', kind: 'text', width: 200 },
   { key: 'branch', label: 'Branch', kind: 'text', width: 220 },
   { key: 'accountNo', label: 'Account No.', kind: 'text', width: 200 }
@@ -64,7 +64,7 @@ const employeeColumns = [
   { key: 'company', label: 'Company', kind: 'company', width: 220 },
   { key: 'sbClass', label: 'Sub-company', kind: 'subCompany', width: 240 }
 ];
-const basicBraTotalColumn = { key: 'basicBraTotal', kind: 'calculatedAmount', width: 180 };
+const basicBraTotalColumn = { key: 'basicBraTotal', label: 'Basic + BRA 1 + BRA 2', kind: 'calculatedAmount', width: 180 };
 const employeeRegisterColumnsInSourceOrder = employeeColumns
   .filter((field) => field.key !== 'employeeNo')
   .flatMap((field) => field.key === 'bra2' ? [field, basicBraTotalColumn] : [field]);
@@ -97,17 +97,49 @@ const numericValue = (value) => {
   const number = Number(raw);
   return Number.isFinite(number) ? number : 0;
 };
-const basicBraTotal = (employee) => numericValue(employee.basicSalary) + numericValue(employee.bra1) + numericValue(employee.bra2);
+const calculateEmployeeDerivedFields = (employee) => {
+  const basicBraTotal = numericValue(employee.basicSalary) + numericValue(employee.bra1) + numericValue(employee.bra2);
+  const total = basicBraTotal + numericValue(employee.salaryArrears) + numericValue(employee.balanceLeave);
+  const totalForEpf = total - numericValue(employee.noPayDeductions) - numericValue(employee.late);
+  const grossPay = totalForEpf + numericValue(employee.normalOtAmount) + numericValue(employee.doubleOtAmount);
+  const epf8 = totalForEpf * 0.08;
+  const totalDeductions = epf8 + numericValue(employee.salaryAdvance) + numericValue(employee.festivalAdvance)
+    + numericValue(employee.payeTax) + numericValue(employee.phoneBill) + numericValue(employee.deathDonation)
+    + numericValue(employee.stampDuty) + numericValue(employee.personalLoan) + numericValue(employee.otherDeduction);
+  const balancePay = grossPay - totalDeductions;
+  const etf3 = totalForEpf * 0.03;
+  const epf12 = totalForEpf * 0.12;
+  const totalAllowances = numericValue(employee.attendance) + numericValue(employee.grooming) + numericValue(employee.holidayExtraHr)
+    + numericValue(employee.meal) + numericValue(employee.travelling) + numericValue(employee.fuelAllowance)
+    + numericValue(employee.special) + numericValue(employee.nightAllowance);
+  return {
+    basicBraTotal,
+    total,
+    totalForEpf,
+    grossPay,
+    epf8,
+    totalDeductions,
+    balancePay,
+    etf3,
+    epf12,
+    epf20: etf3 + epf12,
+    totalAllowances,
+    bankTransferAmount: balancePay + totalAllowances
+  };
+};
 const isSummableField = (field) => ['amount', 'quantity', 'calculatedAmount'].includes(field.kind);
-const sumField = (rows, field) => rows.reduce((sum, employee) => sum + (field.kind === 'calculatedAmount' ? basicBraTotal(employee) : numericValue(employee[field.key])), 0);
+const sumField = (rows, field) => rows.reduce((sum, employee) => sum + (field.kind === 'calculatedAmount'
+  ? numericValue(calculateEmployeeDerivedFields(employee)[field.key])
+  : numericValue(employee[field.key])), 0);
 const displayTotal = (value, kind) => Number(value).toLocaleString('en-LK', {
   minimumFractionDigits: kind === 'quantity' ? 0 : 2,
   maximumFractionDigits: 2
 });
 
 function employeePayload(employee) {
+  const derivedFields = calculateEmployeeDerivedFields(employee);
   return {
-    ...Object.fromEntries(employeeDataColumns.map(({ key }) => [key, valueOf(employee[key])])),
+    ...Object.fromEntries(employeeDataColumns.map(({ key }) => [key, derivedFields[key] ?? valueOf(employee[key])])),
     company: idOf(employee.company), sbClass: idOf(employee.sbClass),
     sortOrder: Number(employee.sortOrder) || 0
   };
@@ -480,12 +512,13 @@ function EmployeeRegister({ companies }) {
             {visibleEmployees.map((employee) => {
               const rowId = keyOf(employee);
               const disabled = saveStates[rowId] === 'saving' || deletingEmployee === employee._id;
+              const derivedFields = calculateEmployeeDerivedFields(employee);
               const sheetCellStyle = { backgroundColor: activeRowKey === rowId ? '#eff6ff' : '#fff', color: '#111827' };
               const update = (field) => (event) => updateRow(rowId, { [field]: event.target.value });
               return <tr key={rowId} onClick={() => setActiveRowKey(rowId)} onFocusCapture={() => setActiveRowKey(rowId)} className={`${activeRowKey === rowId ? 'bg-blue-50' : 'bg-white'} h-10`}>
                 <td style={stickyCellStyle('selection', 20, activeRowKey === rowId ? '#eff6ff' : '#fff')} className="sticky left-0 z-20 border-r border-b border-slate-300 px-2 py-1 text-center"><input type="checkbox" checked={selected.includes(employee._id)} disabled={employee._draft} onChange={() => setSelected((current) => current.includes(employee._id) ? current.filter((id) => id !== employee._id) : current.length < 100 ? [...current, employee._id] : (toast.error('Assign no more than 100 employees at a time.'), current))} aria-label={`Select ${employee.name || 'new employee row'}`} className="rounded border-slate-300 text-blue-600"/></td>
                 {employeeRegisterColumns.map((field) => <td key={field.key} style={stickyCellStyle(field.key, 20, activeRowKey === rowId ? '#eff6ff' : '#fff')} className={`border-r border-b border-slate-300 p-0 ${stickyColumnLeft[field.key] === undefined ? '' : 'z-20'}`}>
-                  {field.kind === 'calculatedAmount' ? <div aria-label={field.label} title={field.label} style={sheetCellStyle} className="flex h-9 w-full items-center justify-end bg-slate-50 px-2 text-xs tabular-nums text-slate-600">{displayTotal(basicBraTotal(employee), 'amount')}</div>
+                  {field.kind === 'calculatedAmount' ? <div aria-label={field.label} title={field.label} style={sheetCellStyle} className="flex h-9 w-full items-center justify-end bg-slate-50 px-2 text-xs tabular-nums text-slate-600">{displayTotal(derivedFields[field.key], 'amount')}</div>
                     : field.kind === 'company' ? <select aria-label={field.label} title={employee.company?.name || ''} style={sheetCellStyle} className={cellClass} value={idOf(employee.company)} onChange={(event) => changeCompany(employee, event.target.value)} disabled={disabled}><option value="">Not assigned</option>{companyOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
                     : field.kind === 'subCompany' ? <select aria-label={field.label} title={employee.sbClass?.name || ''} style={sheetCellStyle} className={cellClass} value={idOf(employee.sbClass)} onChange={update('sbClass')} disabled={disabled || !idOf(employee.company)}><option value="">Not assigned</option>{idOf(employee.sbClass) && !(subCompanies[idOf(employee.company)] || []).some((row) => row._id === idOf(employee.sbClass)) && <option value={idOf(employee.sbClass)}>{employee.sbClass?.name || 'Assigned sub-company'}</option>}{(subCompanies[idOf(employee.company)] || []).map((row) => <option key={row._id} value={row._id}>{row.name}</option>)}</select>
                     : <input aria-label={field.label} title={String(valueOf(employee[field.key]) || '')} style={sheetCellStyle} type="text" inputMode={field.kind === 'amount' || field.kind === 'quantity' ? 'decimal' : undefined} className={`${cellClass} ${field.key === 'name' ? 'font-medium' : ''}`} value={valueOf(employee[field.key])} onChange={update(field.key)} placeholder={field.key === 'name' ? 'Employee name' : ''} disabled={disabled}/>}</td>)}
