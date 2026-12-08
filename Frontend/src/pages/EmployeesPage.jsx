@@ -464,7 +464,7 @@ function EmployeeRegister({ companies }) {
         setNameColumnLocked(event.currentTarget.scrollLeft > 0);
         const bottomScroller = bottomHorizontalScrollRef.current;
         if (bottomScroller && bottomScroller.scrollLeft !== event.currentTarget.scrollLeft) bottomScroller.scrollLeft = event.currentTarget.scrollLeft;
-      }} className="overflow-x-auto bg-white">
+      }} className="employee-register-scroll-area overflow-x-auto bg-white">
         <table className="table-fixed border-separate border-spacing-0 border-l border-t border-slate-300 bg-white text-left text-sm" style={{ width: `${employeeTableWidth}px`, minWidth: `${employeeTableWidth}px`, backgroundColor: '#fff', color: '#111827', borderCollapse: 'separate', borderSpacing: 0 }}>
           <thead className="bg-white text-[10px] uppercase tracking-wide text-slate-900" style={{ backgroundColor: '#fff', color: '#111827' }}>
             <tr className="h-10">

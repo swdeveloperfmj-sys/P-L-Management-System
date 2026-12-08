@@ -9,6 +9,8 @@ button, input, select, textarea { font: inherit; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 20px; }
+.employee-register-scroll-area { scrollbar-width: none; -ms-overflow-style: none; }
+.employee-register-scroll-area::-webkit-scrollbar { display: none; }
 @media print { .no-print { display: none !important; } body { background: #fff; } main { padding: 0 !important; } .print-card { border: 0 !important; box-shadow: none !important; } }
 
 html.dark { color-scheme: dark; }
