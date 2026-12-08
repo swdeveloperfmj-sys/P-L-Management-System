@@ -65,9 +65,14 @@ const employeeColumns = [
   { key: 'sbClass', label: 'Sub-company', kind: 'subCompany', width: 240 }
 ];
 const basicBraTotalColumn = { key: 'basicBraTotal', kind: 'calculatedAmount', width: 180 };
-const employeeRegisterColumns = employeeColumns
+const employeeRegisterColumnsInSourceOrder = employeeColumns
   .filter((field) => field.key !== 'employeeNo')
   .flatMap((field) => field.key === 'bra2' ? [field, basicBraTotalColumn] : [field]);
+const employeeRegisterColumns = [
+  ...employeeRegisterColumnsInSourceOrder.filter((field) => field.key === 'epfNo'),
+  ...employeeRegisterColumnsInSourceOrder.filter((field) => field.key === 'name'),
+  ...employeeRegisterColumnsInSourceOrder.filter((field) => !['epfNo', 'name'].includes(field.key))
+];
 const employeeColumnWidthsStorageKey = 'ledgerly.employeeRegister.columnWidths.v1';
 const defaultEmployeeColumnWidth = (field) => Math.round((field.width || 124) * 0.78);
 const clampEmployeeColumnWidth = (width) => Math.max(56, Math.min(800, Math.round(width)));
@@ -128,6 +133,7 @@ function EmployeeRegister({ companies }) {
   const bottomHorizontalScrollRef = useRef(null);
   const [columnWidths, setColumnWidths] = useState(readEmployeeColumnWidths);
   const [bottomScrollBounds, setBottomScrollBounds] = useState(null);
+  const [nameColumnLocked, setNameColumnLocked] = useState(false);
   const columnResizeRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -205,18 +211,23 @@ function EmployeeRegister({ companies }) {
         .some((value) => String(value || '').toLocaleLowerCase('en').includes(query));
     });
   }, [employees, search, unassignedOnly]);
-  const departmentTotals = useMemo(() => {
-    const groups = new Map();
-    for (const employee of employees) {
-      const department = String(employee.department || '').trim() || 'Unassigned';
-      if (!groups.has(department)) groups.set(department, []);
-      groups.get(department).push(employee);
-    }
-    return [...groups.entries()].map(([department, rows]) => ({ department, rows }));
-  }, [employees]);
   const hasUnfinishedChanges = employees.some((row) => row._draft)
     || Object.values(saveStates).some((status) => ['pending', 'saving', 'draft', 'incomplete', 'error'].includes(status));
   const employeeTableWidth = employeeRegisterColumns.reduce((sum, field) => sum + (columnWidths[field.key] || defaultEmployeeColumnWidth(field)), 104);
+  const stickyColumnLeft = {
+    selection: 0,
+    epfNo: 40,
+    name: 40 + (columnWidths.epfNo || defaultEmployeeColumnWidth(employeeRegisterColumns.find((field) => field.key === 'epfNo')))
+  };
+  const stickyCellStyle = (key, zIndex, backgroundColor) => stickyColumnLeft[key] === undefined
+    ? undefined
+    : {
+      position: 'sticky',
+      left: stickyColumnLeft[key],
+      zIndex,
+      backgroundColor,
+      ...(key === 'name' && nameColumnLocked ? { boxShadow: '3px 0 6px -3px rgba(15, 23, 42, 0.42)' } : {})
+    };
 
   useEffect(() => {
     const tableScroller = employeeTableScrollRef.current;
@@ -450,18 +461,19 @@ function EmployeeRegister({ companies }) {
     <Panel className="overflow-hidden">
       <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"><div><h2 className="text-sm font-semibold text-ink">Employee register</h2><p className="mt-0.5 text-xs text-slate-400">{visibleEmployees.length} shown · changes save automatically</p></div><div className="flex items-center gap-2"><SearchBox value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by employee no. or name..."/><Button variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={hasUnfinishedChanges}>Refresh</Button></div></div>
       {loading ? <Loading label="Loading employees"/> : <div ref={employeeTableScrollRef} onScroll={(event) => {
+        setNameColumnLocked(event.currentTarget.scrollLeft > 0);
         const bottomScroller = bottomHorizontalScrollRef.current;
         if (bottomScroller && bottomScroller.scrollLeft !== event.currentTarget.scrollLeft) bottomScroller.scrollLeft = event.currentTarget.scrollLeft;
       }} className="overflow-x-auto bg-white">
-        <table className="table-fixed border-collapse bg-white text-left text-sm" style={{ width: `${employeeTableWidth}px`, minWidth: `${employeeTableWidth}px`, backgroundColor: '#fff', color: '#111827', borderCollapse: 'collapse', borderSpacing: 0 }}>
+        <table className="table-fixed border-separate border-spacing-0 border-l border-t border-slate-300 bg-white text-left text-sm" style={{ width: `${employeeTableWidth}px`, minWidth: `${employeeTableWidth}px`, backgroundColor: '#fff', color: '#111827', borderCollapse: 'separate', borderSpacing: 0 }}>
           <thead className="bg-white text-[10px] uppercase tracking-wide text-slate-900" style={{ backgroundColor: '#fff', color: '#111827' }}>
             <tr className="h-10">
-              <th className="w-10 border border-slate-300 px-2 py-2"><input type="checkbox" aria-label="Select all visible employees" checked={visibleEmployees.filter((row) => !row._draft).length > 0 && visibleEmployees.filter((row) => !row._draft).every((row) => selected.includes(row._id))} onChange={selectAllVisible} className="rounded border-slate-300 text-blue-600"/></th>
-              {employeeRegisterColumns.map((field) => <th key={field.key} title={field.label} style={{ width: columnWidths[field.key] || defaultEmployeeColumnWidth(field), minWidth: columnWidths[field.key] || defaultEmployeeColumnWidth(field) }} className="relative h-10 max-h-10 overflow-hidden text-ellipsis whitespace-nowrap border border-slate-300 px-2 py-2 pr-3 text-left font-semibold">
+              <th style={stickyCellStyle('selection', 30, '#fff')} className="sticky left-0 z-30 w-10 border-r border-b border-slate-300 bg-white px-2 py-2"><input type="checkbox" aria-label="Select all visible employees" checked={visibleEmployees.filter((row) => !row._draft).length > 0 && visibleEmployees.filter((row) => !row._draft).every((row) => selected.includes(row._id))} onChange={selectAllVisible} className="rounded border-slate-300 text-blue-600"/></th>
+              {employeeRegisterColumns.map((field) => <th key={field.key} title={field.label} style={{ width: columnWidths[field.key] || defaultEmployeeColumnWidth(field), minWidth: columnWidths[field.key] || defaultEmployeeColumnWidth(field), backgroundColor: '#fff', color: '#111827', ...stickyCellStyle(field.key, 30, '#fff') }} className={`relative h-10 max-h-10 overflow-hidden text-ellipsis whitespace-nowrap border-r border-b border-slate-300 bg-white px-2 py-2 pr-3 text-left font-semibold ${stickyColumnLeft[field.key] === undefined ? '' : 'z-30'}`}>
                 {field.label}
                 <span role="separator" aria-orientation="vertical" aria-valuemin={56} aria-valuemax={800} aria-valuenow={columnWidths[field.key] || defaultEmployeeColumnWidth(field)} aria-label={`Resize ${field.label || 'calculated amount'} column`} tabIndex={0} title="Drag to resize. Double-click to reset." onPointerDown={(event) => startColumnResize(event, field)} onKeyDown={(event) => resizeColumnWithKeyboard(event, field)} onDoubleClick={(event) => resetColumnWidth(event, field)} className="absolute inset-y-0 right-0 z-10 w-2 cursor-col-resize touch-none select-none hover:bg-blue-400/70 focus:bg-blue-400/70"/>
               </th>)}
-              <th className="w-16 border border-slate-300 px-2 py-2 text-center font-semibold">Delete</th>
+              <th style={{ backgroundColor: '#fff', color: '#111827' }} className="w-16 border-r border-b border-slate-300 bg-white px-2 py-2 text-center font-semibold">Delete</th>
             </tr>
           </thead>
           <tbody>
@@ -471,31 +483,24 @@ function EmployeeRegister({ companies }) {
               const sheetCellStyle = { backgroundColor: activeRowKey === rowId ? '#eff6ff' : '#fff', color: '#111827' };
               const update = (field) => (event) => updateRow(rowId, { [field]: event.target.value });
               return <tr key={rowId} onClick={() => setActiveRowKey(rowId)} onFocusCapture={() => setActiveRowKey(rowId)} className={`${activeRowKey === rowId ? 'bg-blue-50' : 'bg-white'} h-10`}>
-                <td className="border border-slate-300 px-2 py-1 text-center"><input type="checkbox" checked={selected.includes(employee._id)} disabled={employee._draft} onChange={() => setSelected((current) => current.includes(employee._id) ? current.filter((id) => id !== employee._id) : current.length < 100 ? [...current, employee._id] : (toast.error('Assign no more than 100 employees at a time.'), current))} aria-label={`Select ${employee.name || 'new employee row'}`} className="rounded border-slate-300 text-blue-600"/></td>
-                {employeeRegisterColumns.map((field) => <td key={field.key} className="border border-slate-300 p-0">
+                <td style={stickyCellStyle('selection', 20, activeRowKey === rowId ? '#eff6ff' : '#fff')} className="sticky left-0 z-20 border-r border-b border-slate-300 px-2 py-1 text-center"><input type="checkbox" checked={selected.includes(employee._id)} disabled={employee._draft} onChange={() => setSelected((current) => current.includes(employee._id) ? current.filter((id) => id !== employee._id) : current.length < 100 ? [...current, employee._id] : (toast.error('Assign no more than 100 employees at a time.'), current))} aria-label={`Select ${employee.name || 'new employee row'}`} className="rounded border-slate-300 text-blue-600"/></td>
+                {employeeRegisterColumns.map((field) => <td key={field.key} style={stickyCellStyle(field.key, 20, activeRowKey === rowId ? '#eff6ff' : '#fff')} className={`border-r border-b border-slate-300 p-0 ${stickyColumnLeft[field.key] === undefined ? '' : 'z-20'}`}>
                   {field.kind === 'calculatedAmount' ? <div aria-label={field.label} title={field.label} style={sheetCellStyle} className="flex h-9 w-full items-center justify-end bg-slate-50 px-2 text-xs tabular-nums text-slate-600">{displayTotal(basicBraTotal(employee), 'amount')}</div>
                     : field.kind === 'company' ? <select aria-label={field.label} title={employee.company?.name || ''} style={sheetCellStyle} className={cellClass} value={idOf(employee.company)} onChange={(event) => changeCompany(employee, event.target.value)} disabled={disabled}><option value="">Not assigned</option>{companyOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
                     : field.kind === 'subCompany' ? <select aria-label={field.label} title={employee.sbClass?.name || ''} style={sheetCellStyle} className={cellClass} value={idOf(employee.sbClass)} onChange={update('sbClass')} disabled={disabled || !idOf(employee.company)}><option value="">Not assigned</option>{idOf(employee.sbClass) && !(subCompanies[idOf(employee.company)] || []).some((row) => row._id === idOf(employee.sbClass)) && <option value={idOf(employee.sbClass)}>{employee.sbClass?.name || 'Assigned sub-company'}</option>}{(subCompanies[idOf(employee.company)] || []).map((row) => <option key={row._id} value={row._id}>{row.name}</option>)}</select>
                     : <input aria-label={field.label} title={String(valueOf(employee[field.key]) || '')} style={sheetCellStyle} type="text" inputMode={field.kind === 'amount' || field.kind === 'quantity' ? 'decimal' : undefined} className={`${cellClass} ${field.key === 'name' ? 'font-medium' : ''}`} value={valueOf(employee[field.key])} onChange={update(field.key)} placeholder={field.key === 'name' ? 'Employee name' : ''} disabled={disabled}/>}</td>)}
-                <td className="border border-slate-300 px-2 py-1 text-center"><button title={employee._draft ? 'Remove draft row' : 'Delete employee'} aria-label={employee._draft ? 'Remove draft row' : 'Delete employee'} disabled={disabled} onClick={() => deleteEmployee(employee)} className="rounded p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"><Trash2 size={14}/></button></td>
+                <td className="border-r border-b border-slate-300 px-2 py-1 text-center"><button title={employee._draft ? 'Remove draft row' : 'Delete employee'} aria-label={employee._draft ? 'Remove draft row' : 'Delete employee'} disabled={disabled} onClick={() => deleteEmployee(employee)} className="rounded p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"><Trash2 size={14}/></button></td>
               </tr>;
             })}
-            {visibleEmployees.length === 0 && <tr><td colSpan={employeeRegisterColumns.length + 2} className="border border-black px-4 py-8 text-center text-sm text-slate-500">{search || unassignedOnly ? 'No employees match this view.' : 'No employees yet. Add a row below.'}</td></tr>}
+            {visibleEmployees.length === 0 && <tr><td colSpan={employeeRegisterColumns.length + 2} className="border-r border-b border-slate-300 px-4 py-8 text-center text-sm text-slate-500">{search || unassignedOnly ? 'No employees match this view.' : 'No employees yet. Add a row below.'}</td></tr>}
           </tbody>
           {!loading && <tfoot className="bg-slate-100 font-semibold text-slate-700">
-            {departmentTotals.map(({ department, rows }) => <tr key={`department-total-${department}`}>
-              <td className="border border-slate-300 px-2 py-2"/>
-              {employeeRegisterColumns.map((field) => <td key={`department-${department}-${field.key}`} className="border border-slate-300 px-2 py-2 text-right tabular-nums">
-                {field.key === 'name' ? `${department} total` : field.key === 'department' ? department : isSummableField(field) ? displayTotal(sumField(rows, field), field.kind) : ''}
+            <tr>
+              <td style={stickyCellStyle('selection', 20)} className="sticky left-0 z-20 border-r border-b border-slate-300 border-t-2 border-t-slate-400 bg-slate-100 px-2 py-2"/>
+              {employeeRegisterColumns.map((field) => <td key={`all-employees-total-${field.key}`} style={stickyCellStyle(field.key, 20)} className={`border-r border-b border-t-2 border-slate-300 border-t-slate-400 bg-slate-100 px-2 py-2 text-right tabular-nums ${stickyColumnLeft[field.key] === undefined ? '' : 'z-20'}`}>
+                {field.key === 'name' ? 'Total' : isSummableField(field) ? displayTotal(sumField(employees, field), field.kind) : ''}
               </td>)}
-              <td className="border border-slate-300 px-2 py-2"/>
-            </tr>)}
-            <tr className="border-t-2 border-slate-400">
-              <td className="border border-slate-300 px-2 py-2"/>
-              {employeeRegisterColumns.map((field) => <td key={`all-employees-total-${field.key}`} className="border border-slate-300 px-2 py-2 text-right tabular-nums">
-                {field.key === 'name' ? 'All employees total' : isSummableField(field) ? displayTotal(sumField(employees, field), field.kind) : ''}
-              </td>)}
-              <td className="border border-slate-300 px-2 py-2"/>
+              <td className="border-r border-b border-t-2 border-slate-300 border-t-slate-400 px-2 py-2"/>
             </tr>
           </tfoot>}
         </table>
