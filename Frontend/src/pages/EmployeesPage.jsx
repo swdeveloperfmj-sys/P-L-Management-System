@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Download, Eraser, FileSpreadsheet, Plus, Trash2, Unlink } from 'lucide-react';
 import { toast } from 'sonner';
-import { api, payload } from '../lib/api.js';
-import { Button, EmptyState, Loading, Panel, SearchBox, Select } from '../components/Ui.jsx';
+import { api, downloadFile, payload } from '../lib/api.js';
+import { Button, EmptyState, Loading, Modal, Panel, SearchBox, Select } from '../components/Ui.jsx';
 
 const employeeDataColumns = [
   { key: 'employeeNo', label: 'No.', kind: 'text', width: 80 },
@@ -122,7 +122,8 @@ const calculateEmployeeDerivedFields = (employee) => {
     balancePay,
     etf3,
     epf12,
-    epf20: etf3 + epf12,
+    // The workbook calculates E.P.F 20% as E.P.F 8% + E.P.F 12%.
+    epf20: epf8 + epf12,
     totalAllowances,
     bankTransferAmount: balancePay + totalAllowances
   };
@@ -135,6 +136,12 @@ const displayTotal = (value, kind) => Number(value).toLocaleString('en-LK', {
   minimumFractionDigits: kind === 'quantity' ? 0 : 2,
   maximumFractionDigits: 2
 });
+const formatAmountInput = (value) => {
+  const raw = String(valueOf(value) ?? '').replace(/[ ,]/g, '').trim();
+  if (!raw) return '';
+  const number = Number(raw);
+  return Number.isFinite(number) ? displayTotal(number, 'amount') : String(valueOf(value));
+};
 
 function employeePayload(employee) {
   const derivedFields = calculateEmployeeDerivedFields(employee);
@@ -170,6 +177,7 @@ function EmployeeRegister({ companies }) {
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
   const [search, setSearch] = useState('');
+  const [editingAmountCell, setEditingAmountCell] = useState('');
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [selected, setSelected] = useState([]);
   const [activeRowKey, setActiveRowKey] = useState('');
@@ -179,6 +187,19 @@ function EmployeeRegister({ companies }) {
   const [assigning, setAssigning] = useState(false);
   const [saveStates, setSaveStates] = useState({});
   const [deletingEmployee, setDeletingEmployee] = useState('');
+  const [excelHandle, setExcelHandle] = useState(null);
+  const [excelFileName, setExcelFileName] = useState('');
+  const [excelSyncing, setExcelSyncing] = useState(false);
+  const [excelSyncedAt, setExcelSyncedAt] = useState(null);
+  const [excelSyncError, setExcelSyncError] = useState('');
+  const [employeeSheetDownloaded, setEmployeeSheetDownloaded] = useState(false);
+  const [downloadingExcel, setDownloadingExcel] = useState(false);
+  const [showClearValues, setShowClearValues] = useState(false);
+  const [clearingValues, setClearingValues] = useState(false);
+  const excelSyncLockRef = useRef(false);
+  const excelSignatureRef = useRef('');
+  const excelAttemptedSignatureRef = useRef('');
+  const syncExcelFileRef = useRef(null);
   const timerRef = useRef(new Map());
   const savingRef = useRef(new Set());
   const orderQueueRef = useRef(Promise.resolve());
@@ -245,6 +266,103 @@ function EmployeeRegister({ companies }) {
   }, [employees, search, unassignedOnly]);
   const hasUnfinishedChanges = employees.some((row) => row._draft)
     || Object.values(saveStates).some((status) => ['pending', 'saving', 'draft', 'incomplete', 'error'].includes(status));
+
+  const syncExcelFile = async (handle, { force = false, announce = false } = {}) => {
+    if (!handle || excelSyncLockRef.current || hasUnfinishedChanges) return;
+    excelSyncLockRef.current = true;
+    try {
+      const file = await handle.getFile();
+      const signature = `${file.lastModified}:${file.size}`;
+      if (!force && (signature === excelSignatureRef.current || signature === excelAttemptedSignatureRef.current)) return;
+      excelAttemptedSignatureRef.current = signature;
+      setExcelSyncing(true);
+      const formData = new FormData();
+      formData.append('file', file, file.name);
+      const response = await api.post('/employees/sync-excel', formData);
+      const synced = payload(response);
+      const employeesResponse = await api.get('/employees', { params: { limit: 500 } });
+      setRows(payload(employeesResponse));
+      setSaveStates({});
+      excelSignatureRef.current = signature;
+      setExcelSyncError('');
+      setExcelSyncedAt(new Date());
+      if (announce) toast.success(`Excel connected · ${synced.updated} updated, ${synced.added} added.`);
+    } catch (error) {
+      setExcelSyncError(error.userMessage || 'Sync failed. Check the Excel file and try saving it again.');
+      if (announce) toast.error(error.userMessage || 'Could not sync this Excel file.');
+    } finally {
+      excelSyncLockRef.current = false;
+      setExcelSyncing(false);
+    }
+  };
+  syncExcelFileRef.current = syncExcelFile;
+
+  const connectExcel = async () => {
+    if (!window.showOpenFilePicker) {
+      toast.error('Excel auto-sync needs Chrome or Edge. Open this page in Chrome or Edge to connect a workbook.');
+      return;
+    }
+    try {
+      const [handle] = await window.showOpenFilePicker({
+        multiple: false,
+        types: [{ description: 'Excel workbook', accept: { 'application/vnd.ms-excel': ['.xls'], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] } }]
+      });
+      excelSignatureRef.current = '';
+      excelAttemptedSignatureRef.current = '';
+      setExcelHandle(handle);
+      setExcelFileName(handle.name);
+      setExcelSyncError('');
+      setExcelSyncedAt(null);
+      await syncExcelFile(handle, { force: true, announce: true });
+    } catch (error) {
+      if (error.name !== 'AbortError') toast.error(error.userMessage || 'Could not connect to that Excel file.');
+    }
+  };
+
+  const downloadEmployeeSheet = async () => {
+    setDownloadingExcel(true);
+    try {
+      await downloadFile('/export/employees', 'employee-register.xlsx');
+      setEmployeeSheetDownloaded(true);
+      toast.success('Employee sheet downloaded. Select that file with Connect Excel.');
+    } catch (error) {
+      toast.error(error.userMessage || 'Could not download the employee sheet.');
+    } finally {
+      setDownloadingExcel(false);
+    }
+  };
+
+  const disconnectExcel = () => {
+    setExcelHandle(null);
+    setExcelFileName('');
+    setExcelSyncError('');
+    setExcelSyncedAt(null);
+    excelSignatureRef.current = '';
+    excelAttemptedSignatureRef.current = '';
+  };
+
+  const clearEmployeeValues = async () => {
+    if (hasUnfinishedChanges || excelHandle || excelSyncing || clearingValues) return;
+    setClearingValues(true);
+    try {
+      const response = await api.put('/employees/clear-values');
+      const result = payload(response);
+      setSaveStates({});
+      setShowClearValues(false);
+      setRefreshKey((value) => value + 1);
+      toast.success(`Salary values cleared for ${Number(result.cleared) || 0} employees.`);
+    } catch (error) {
+      toast.error(error.userMessage || 'Could not clear employee values.');
+    } finally {
+      setClearingValues(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!excelHandle) return undefined;
+    const interval = window.setInterval(() => syncExcelFileRef.current?.(excelHandle), 2500);
+    return () => window.clearInterval(interval);
+  }, [excelHandle]);
   const employeeTableWidth = employeeRegisterColumns.reduce((sum, field) => sum + (columnWidths[field.key] || defaultEmployeeColumnWidth(field)), 104);
   const stickyColumnLeft = {
     selection: 0,
@@ -491,7 +609,7 @@ function EmployeeRegister({ companies }) {
     {selected.length > 0 && <Panel className="mb-4 p-4"><div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_1fr_1fr_auto] sm:items-end"><div className="pb-2 text-sm font-medium text-slate-700">{selected.length} selected</div><Select label="Company" value={bulkCompany} onChange={(event) => { setBulkCompany(event.target.value); setBulkSubCompany(''); ensureSubCompanies(event.target.value).catch((error) => toast.error(error.userMessage)); }} options={companyOptions} placeholder="Choose company"/><Select label="Sub-company" value={bulkSubCompany} onChange={(event) => setBulkSubCompany(event.target.value)} options={(subCompanies[bulkCompany] || []).map((row) => ({ value: row._id, label: row.name }))} placeholder={bulkCompany ? 'Choose sub-company' : 'Choose company first'} disabled={!bulkCompany}/><Button onClick={assignSelected} disabled={assigning || !bulkCompany || !bulkSubCompany}>{assigning ? 'Assigning...' : 'Assign selected'}</Button></div></Panel>}
 
     <Panel className="overflow-hidden">
-      <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"><div><h2 className="text-sm font-semibold text-ink">Employee register</h2><p className="mt-0.5 text-xs text-slate-400">{visibleEmployees.length} shown · changes save automatically</p></div><div className="flex items-center gap-2"><SearchBox value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by employee no. or name..."/><Button variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={hasUnfinishedChanges}>Refresh</Button></div></div>
+      <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"><div><h2 className="text-sm font-semibold text-ink">Employee register</h2><p className="mt-0.5 text-xs text-slate-400">{visibleEmployees.length} shown · changes save automatically{excelHandle && <span title={`${excelFileName}${excelSyncError ? ` · ${excelSyncError}` : ''}`}> · Excel {excelSyncing ? 'syncing…' : excelSyncError ? 'sync error' : excelSyncedAt ? `synced ${excelSyncedAt.toLocaleTimeString()}` : 'connected'}</span>}</p></div><div className="flex flex-wrap items-center gap-2"><SearchBox value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by employee no. or name..."/><Button variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={hasUnfinishedChanges || excelSyncing}>Refresh</Button><Button variant="outline" onClick={downloadEmployeeSheet} disabled={excelSyncing || downloadingExcel} title="Download the employee sheet before connecting it"><Download size={15}/>{downloadingExcel ? 'Downloading…' : 'Download Excel'}</Button><div className="flex shrink-0 items-center gap-2 whitespace-nowrap"><Button variant="outline" onClick={connectExcel} disabled={!employeeSheetDownloaded || hasUnfinishedChanges || excelSyncing} title={excelHandle ? `Connected to ${excelFileName}` : 'Download the employee sheet first, then connect that workbook'}><FileSpreadsheet size={15}/>{excelHandle ? 'Change Excel' : 'Connect Excel'}</Button><Button variant="danger" onClick={() => setShowClearValues(true)} disabled={!employees.length || loading || hasUnfinishedChanges || excelSyncing || Boolean(excelHandle) || clearingValues} title={excelHandle ? 'Disconnect Excel before clearing values' : hasUnfinishedChanges ? 'Wait for employee changes to finish saving' : 'Clear salary values for all employees'}><Eraser size={15}/>{clearingValues ? 'Clearing…' : 'Clear values'}</Button>{excelHandle && <Button variant="outline" className="px-2" onClick={disconnectExcel} disabled={excelSyncing} title="Disconnect Excel" aria-label="Disconnect Excel"><Unlink size={15}/></Button>}</div></div></div>
       {loading ? <Loading label="Loading employees"/> : <div ref={employeeTableScrollRef} onScroll={(event) => {
         setNameColumnLocked(event.currentTarget.scrollLeft > 0);
         const bottomScroller = bottomHorizontalScrollRef.current;
@@ -511,18 +629,59 @@ function EmployeeRegister({ companies }) {
           <tbody>
             {visibleEmployees.map((employee) => {
               const rowId = keyOf(employee);
-              const disabled = saveStates[rowId] === 'saving' || deletingEmployee === employee._id;
+              const disabled = saveStates[rowId] === 'saving' || deletingEmployee === employee._id || excelSyncing;
               const derivedFields = calculateEmployeeDerivedFields(employee);
               const sheetCellStyle = { backgroundColor: activeRowKey === rowId ? '#eff6ff' : '#fff', color: '#111827' };
               const update = (field) => (event) => updateRow(rowId, { [field]: event.target.value });
+              const amountBlur = (field) => {
+                const currentValue = String(valueOf(employee[field.key]) ?? '').replace(/[ ,]/g, '').trim();
+                const number = Number(currentValue);
+                if (currentValue && Number.isFinite(number)) {
+                  const formatted = number.toFixed(2);
+                  if (formatted !== currentValue) updateRow(rowId, { [field.key]: formatted });
+                }
+                setEditingAmountCell('');
+              };
+              const navigateGrid = (event) => {
+                const { key, currentTarget } = event;
+                const horizontal = key === 'ArrowLeft' || key === 'ArrowRight';
+                const vertical = key === 'ArrowUp' || key === 'ArrowDown' || key === 'Enter';
+                if (!horizontal && !vertical) return;
+                if (horizontal && currentTarget instanceof HTMLInputElement) {
+                  const { selectionStart, selectionEnd, value } = currentTarget;
+                  if (selectionStart !== selectionEnd) return;
+                  if (key === 'ArrowLeft' && selectionStart > 0) return;
+                  if (key === 'ArrowRight' && selectionEnd < value.length) return;
+                }
+                event.preventDefault();
+                const direction = key === 'ArrowLeft' || key === 'ArrowUp' || (key === 'Enter' && event.shiftKey) ? -1 : 1;
+                const cellRow = currentTarget.closest('tr');
+                const table = currentTarget.closest('table');
+                const gridRows = Array.from(table?.tBodies?.[0]?.rows || []).filter((row) => row.querySelector('[data-employee-grid-cell]'));
+                if (horizontal) {
+                  const cells = Array.from(cellRow.querySelectorAll('[data-employee-grid-cell]'));
+                  const index = cells.indexOf(currentTarget);
+                  for (let next = index + direction; next >= 0 && next < cells.length; next += direction) {
+                    if (!cells[next].disabled) { cells[next].focus(); break; }
+                  }
+                  return;
+                }
+                const rowIndex = gridRows.indexOf(cellRow);
+                const targetRow = gridRows[rowIndex + direction];
+                if (!targetRow) return;
+                const columnIndex = Number(currentTarget.dataset.gridIndex);
+                const cells = Array.from(targetRow.querySelectorAll('[data-employee-grid-cell]')).filter((cell) => !cell.disabled);
+                cells.sort((first, second) => Math.abs(Number(first.dataset.gridIndex) - columnIndex) - Math.abs(Number(second.dataset.gridIndex) - columnIndex));
+                cells[0]?.focus();
+              };
               return <tr key={rowId} onClick={() => setActiveRowKey(rowId)} onFocusCapture={() => setActiveRowKey(rowId)} className={`${activeRowKey === rowId ? 'bg-blue-50' : 'bg-white'} h-10`}>
                 <td style={stickyCellStyle('selection', 20, activeRowKey === rowId ? '#eff6ff' : '#fff')} className="sticky left-0 z-20 border-r border-b border-slate-300 px-2 py-1 text-center"><input type="checkbox" checked={selected.includes(employee._id)} disabled={employee._draft} onChange={() => setSelected((current) => current.includes(employee._id) ? current.filter((id) => id !== employee._id) : current.length < 100 ? [...current, employee._id] : (toast.error('Assign no more than 100 employees at a time.'), current))} aria-label={`Select ${employee.name || 'new employee row'}`} className="rounded border-slate-300 text-blue-600"/></td>
                 {employeeRegisterColumns.map((field) => <td key={field.key} style={stickyCellStyle(field.key, 20, activeRowKey === rowId ? '#eff6ff' : '#fff')} className={`border-r border-b border-slate-300 p-0 ${stickyColumnLeft[field.key] === undefined ? '' : 'z-20'}`}>
                   {field.kind === 'calculatedAmount' ? <div aria-label={field.label} title={field.label} style={sheetCellStyle} className="flex h-9 w-full items-center justify-end bg-slate-50 px-2 text-xs tabular-nums text-slate-600">{displayTotal(derivedFields[field.key], 'amount')}</div>
-                    : field.kind === 'company' ? <select aria-label={field.label} title={employee.company?.name || ''} style={sheetCellStyle} className={cellClass} value={idOf(employee.company)} onChange={(event) => changeCompany(employee, event.target.value)} disabled={disabled}><option value="">Not assigned</option>{companyOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
-                    : field.kind === 'subCompany' ? <select aria-label={field.label} title={employee.sbClass?.name || ''} style={sheetCellStyle} className={cellClass} value={idOf(employee.sbClass)} onChange={update('sbClass')} disabled={disabled || !idOf(employee.company)}><option value="">Not assigned</option>{idOf(employee.sbClass) && !(subCompanies[idOf(employee.company)] || []).some((row) => row._id === idOf(employee.sbClass)) && <option value={idOf(employee.sbClass)}>{employee.sbClass?.name || 'Assigned sub-company'}</option>}{(subCompanies[idOf(employee.company)] || []).map((row) => <option key={row._id} value={row._id}>{row.name}</option>)}</select>
-                    : <input aria-label={field.label} title={String(valueOf(employee[field.key]) || '')} style={sheetCellStyle} type="text" inputMode={field.kind === 'amount' || field.kind === 'quantity' ? 'decimal' : undefined} className={`${cellClass} ${field.key === 'name' ? 'font-medium' : ''}`} value={valueOf(employee[field.key])} onChange={update(field.key)} placeholder={field.key === 'name' ? 'Employee name' : ''} disabled={disabled}/>}</td>)}
-                <td className="border-r border-b border-slate-300 px-2 py-1 text-center"><button title={employee._draft ? 'Remove draft row' : 'Delete employee'} aria-label={employee._draft ? 'Remove draft row' : 'Delete employee'} disabled={disabled} onClick={() => deleteEmployee(employee)} className="rounded p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"><Trash2 size={14}/></button></td>
+                    : field.kind === 'company' ? <select data-employee-grid-cell data-grid-index={employeeRegisterColumns.indexOf(field)} aria-label={field.label} title={employee.company?.name || ''} style={sheetCellStyle} className={cellClass} value={idOf(employee.company)} onChange={(event) => changeCompany(employee, event.target.value)} onKeyDown={navigateGrid} disabled={disabled}><option value="">Not assigned</option>{companyOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+                    : field.kind === 'subCompany' ? <select data-employee-grid-cell data-grid-index={employeeRegisterColumns.indexOf(field)} aria-label={field.label} title={employee.sbClass?.name || ''} style={sheetCellStyle} className={cellClass} value={idOf(employee.sbClass)} onChange={update('sbClass')} onKeyDown={navigateGrid} disabled={disabled || !idOf(employee.company)}><option value="">Not assigned</option>{idOf(employee.sbClass) && !(subCompanies[idOf(employee.company)] || []).some((row) => row._id === idOf(employee.sbClass)) && <option value={idOf(employee.sbClass)}>{employee.sbClass?.name || 'Assigned sub-company'}</option>}{(subCompanies[idOf(employee.company)] || []).map((row) => <option key={row._id} value={row._id}>{row.name}</option>)}</select>
+                    : <input data-employee-grid-cell data-grid-index={employeeRegisterColumns.indexOf(field)} aria-label={field.label} title={String(valueOf(employee[field.key]) || '')} style={sheetCellStyle} type="text" inputMode={field.kind === 'amount' || field.kind === 'quantity' ? 'decimal' : undefined} className={`${cellClass} ${field.key === 'name' ? 'font-medium' : ''} ${field.kind === 'amount' ? 'text-right tabular-nums' : ''}`} value={field.kind === 'amount' && editingAmountCell !== `${rowId}:${field.key}` ? formatAmountInput(employee[field.key]) : valueOf(employee[field.key])} onFocus={() => { if (field.kind === 'amount') setEditingAmountCell(`${rowId}:${field.key}`); }} onChange={update(field.key)} onBlur={() => { if (field.kind === 'amount') amountBlur(field); }} onKeyDown={navigateGrid} placeholder={field.key === 'name' ? 'Employee name' : ''} disabled={disabled || Boolean(excelHandle)}/>}</td>)}
+                <td className="border-r border-b border-slate-300 px-2 py-1 text-center"><button title={employee._draft ? 'Remove draft row' : 'Delete employee'} aria-label={employee._draft ? 'Remove draft row' : 'Delete employee'} disabled={disabled || Boolean(excelHandle)} onClick={() => deleteEmployee(employee)} className="rounded p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"><Trash2 size={14}/></button></td>
               </tr>;
             })}
             {visibleEmployees.length === 0 && <tr><td colSpan={employeeRegisterColumns.length + 2} className="border-r border-b border-slate-300 px-4 py-8 text-center text-sm text-slate-500">{search || unassignedOnly ? 'No employees match this view.' : 'No employees yet. Add a row below.'}</td></tr>}
@@ -538,15 +697,48 @@ function EmployeeRegister({ companies }) {
           </tfoot>}
         </table>
       </div>}
-      {!loading && <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-slate-50 p-3">
-        <Button variant="outline" onClick={() => { setSearch(''); setUnassignedOnly(false); insertRowsAt(employeesRef.current.length); }}><Plus size={15}/>Add row</Button>
-        <Button variant="outline" onClick={() => { setSearch(''); setUnassignedOnly(false); insertRowsAt(employeesRef.current.length, 5); }}><Plus size={15}/>Add 5 rows</Button>
-        <Button variant="outline" onClick={() => insertRelativeToActive('above')}><Plus size={15}/>Insert above</Button>
-        <Button variant="outline" onClick={() => insertRelativeToActive('below')}><Plus size={15}/>Insert below</Button>
-        <Button variant="outline" onClick={removeActiveDraft} disabled={!employees.find((row) => keyOf(row) === activeRowKey)?._draft}><Trash2 size={15}/>Remove draft</Button>
-        <span className="ml-auto text-xs text-slate-500">{activeRowKey ? 'Selected row: use Insert above or Insert below' : 'Click a row to choose where to insert'}</span>
+      {!loading && <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-slate-50 p-3 pb-5">
+        <Button variant="outline" onClick={() => { setSearch(''); setUnassignedOnly(false); insertRowsAt(employeesRef.current.length); }} disabled={Boolean(excelHandle)}><Plus size={15}/>Add row</Button>
+        <Button variant="outline" onClick={() => { setSearch(''); setUnassignedOnly(false); insertRowsAt(employeesRef.current.length, 5); }} disabled={Boolean(excelHandle)}><Plus size={15}/>Add 5 rows</Button>
+        <Button variant="outline" onClick={() => insertRelativeToActive('above')} disabled={Boolean(excelHandle)}><Plus size={15}/>Insert above</Button>
+        <Button variant="outline" onClick={() => insertRelativeToActive('below')} disabled={Boolean(excelHandle)}><Plus size={15}/>Insert below</Button>
+        <Button variant="outline" onClick={removeActiveDraft} disabled={Boolean(excelHandle) || !employees.find((row) => keyOf(row) === activeRowKey)?._draft}><Trash2 size={15}/>Remove draft</Button>
+        <span className="ml-auto text-xs text-slate-500">{excelHandle ? 'Save the connected workbook to sync changes. Disconnect Excel to edit employee data here.' : activeRowKey ? 'Selected row: use Insert above or Insert below · Download Excel first, then connect that file.' : 'Click a row to choose where to insert · Download Excel first, then connect that file.'}</span>
       </div>}
     </Panel>
+
+    {showClearValues && <Modal title="Clear employee values?" onClose={() => { if (!clearingValues) setShowClearValues(false); }}>
+      <div role="alertdialog" aria-modal="true" aria-labelledby="clear-values-title" className="space-y-5">
+        <div className="flex items-start gap-3 rounded-2xl border border-rose-100 bg-rose-50 p-4">
+          <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-rose-100 text-rose-700"><Eraser size={21}/></div>
+          <div>
+            <h3 id="clear-values-title" className="text-sm font-semibold text-slate-900">Reset saved salary values</h3>
+            <p className="mt-1 text-sm leading-5 text-slate-600">This clears values for all {employees.length} employees in the register. The formula columns will recalculate to 0.00.</p>
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Will be cleared</p>
+            <p className="mt-1.5 text-sm leading-5 text-slate-700">Salary, BRA, arrears, leave amounts, no-pay and late deductions, OT, other deductions, allowances, and day/hour values.</p>
+          </div>
+          <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-3.5">
+            <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Will stay</p>
+            <p className="mt-1.5 text-sm leading-5 text-slate-700">Employee numbers and details, sex, bank/branch/account details, and company assignments.</p>
+          </div>
+        </div>
+
+        <div className="flex items-start gap-2 rounded-xl bg-amber-50 px-3.5 py-3 text-sm text-amber-800">
+          <AlertTriangle size={17} className="mt-0.5 shrink-0"/>
+          <p>This affects every active employee and cannot be undone from this screen.</p>
+        </div>
+
+        <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
+          <Button variant="outline" onClick={() => setShowClearValues(false)} disabled={clearingValues}>Cancel</Button>
+          <Button variant="danger" onClick={clearEmployeeValues} disabled={clearingValues || hasUnfinishedChanges || excelSyncing || Boolean(excelHandle)}><Eraser size={15}/>{clearingValues ? 'Clearing…' : 'Yes, clear values'}</Button>
+        </div>
+      </div>
+    </Modal>}
 
     {bottomScrollBounds?.enabled && <div ref={bottomHorizontalScrollRef} onScroll={(event) => {
       const tableScroller = employeeTableScrollRef.current;

@@ -58,6 +58,19 @@ router.put('/bulk-assignment', asyncRoute(async (req, res) => {
   return ok(res, { updated: result.modifiedCount, requested: ids.length });
 }));
 
+router.put('/clear-values', asyncRoute(async (_req, res) => {
+  const formulaFields = new Set([
+    'total', 'totalForEpf', 'grossPay', 'epf8', 'totalDeductions', 'balancePay',
+    'etf3', 'epf12', 'epf20', 'totalAllowances', 'bankTransferAmount'
+  ]);
+  const reset = Object.fromEntries([
+    ...employeeAmountFields.map(({ key }) => [key, formulaFields.has(key) ? '0.00' : null]),
+    ...employeeQuantityFields.map(({ key }) => [key, null])
+  ]);
+  const result = await Employee.updateMany({ isActive: true }, { $set: reset });
+  return ok(res, { cleared: result.matchedCount ?? result.n ?? 0 });
+}));
+
 router.put('/reorder', asyncRoute(async (req, res) => {
   const ids = req.body.ids;
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > 500 || ids.some((id) => !mongooseId(id)) || new Set(ids).size !== ids.length) {
@@ -306,27 +319,134 @@ router.post('/import/confirm', asyncRoute(async (req, res) => {
   }
 }));
 
+router.post('/sync-excel', upload.single('file'), asyncRoute(async (req, res) => {
+  if (!req.file) throw fail(400, 'Choose an Excel file first.');
+  if (!/\.(xlsx|xls)$/i.test(req.file.originalname)) throw fail(400, 'Only .xls and .xlsx files are supported.');
+  let workbook;
+  try {
+    workbook = XLSX.read(req.file.buffer, { type: 'buffer', cellDates: true, cellFormula: false, cellHTML: false, sheetRows: 1002 });
+  } catch {
+    throw fail(400, 'The workbook could not be read. Check that it is valid and not password-protected.');
+  }
+  const sheetName = req.body.sheet || workbook.SheetNames[0];
+  if (!workbook.SheetNames.includes(sheetName)) throw fail(400, 'Selected worksheet was not found.');
+  const rows = parseEmployeeSheet(workbook.Sheets[sheetName]);
+  const existing = await Employee.find({ isActive: true }).select('+identityKey').lean();
+  const byIdentity = new Map(existing.map((employee) => [employee.identityKey, employee]));
+  const byDetails = new Map();
+  for (const employee of existing) {
+    const key = employeeDetailsKey(employee);
+    byDetails.set(key, [...(byDetails.get(key) || []), employee]);
+  }
+
+  const seen = new Set();
+  let nextSortOrder = existing.reduce((highest, employee) => Math.max(highest, Number(employee.sortOrder) || 0), -1) + 1;
+  const planned = [];
+  for (const row of rows) {
+    const identityKey = employeeIdentityKey(row);
+    if (seen.has(identityKey)) throw fail(409, 'The Excel file contains the same employee more than once.');
+    seen.add(identityKey);
+    let match = byIdentity.get(identityKey) || null;
+    if (!match && row.epfNo) {
+      const detailsMatches = byDetails.get(employeeDetailsKey(row)) || [];
+      if (detailsMatches.length > 1) throw fail(409, `More than one existing employee matches ${row.name}. Check the EPF number in Excel.`);
+      if (detailsMatches.length === 1) match = detailsMatches[0];
+    }
+    const values = await employeeValues({
+      ...row,
+      sortOrder: match?.sortOrder ?? nextSortOrder
+    });
+    if (!match) nextSortOrder += 1;
+    planned.push({ match, values });
+  }
+
+  const changingIds = new Set(planned.filter((item) => item.match).map((item) => String(item.match._id)));
+  const finalIdentityOwners = new Map(existing
+    .filter((employee) => !changingIds.has(String(employee._id)))
+    .map((employee) => [employee.identityKey, String(employee._id)]));
+  for (const { match, values } of planned) {
+    const owner = finalIdentityOwners.get(values.identityKey);
+    if (owner && owner !== String(match?._id || 'new')) {
+      throw fail(409, `The Excel file would create a duplicate employee record for ${values.name}.`);
+    }
+    finalIdentityOwners.set(values.identityKey, String(match?._id || `new:${values.identityKey}`));
+  }
+
+  const operations = planned.map(({ match, values }) => match
+    ? { updateOne: {
+      filter: { _id: match._id, isActive: true },
+      update: { $set: Object.fromEntries(Object.entries(values).filter(([key]) => key !== 'company' && key !== 'sbClass')) }
+    } }
+    : { insertOne: { document: values } });
+  try {
+    await Employee.bulkWrite(operations, { ordered: true });
+  } catch (error) {
+    if (error.code === 11000) throw fail(409, 'An employee identity changed while syncing. Refresh and check the Excel rows for duplicates.');
+    throw error;
+  }
+  const updated = planned.filter((item) => item.match).length;
+  return ok(res, { added: planned.length - updated, updated, synced: planned.length, fileName: req.file.originalname, sheetName });
+}));
+
 async function employeeValues(input = {}) {
-  const name = text(input.name, 'Employee name', 180, true);
+  const source = withEmployeeFormulaValues(input);
+  const name = text(source.name, 'Employee name', 180, true);
   const values = {
-    employeeNo: text(input.employeeNo, 'Employee number', 40),
-    epfNo: text(input.epfNo, 'EPF number', 40),
+    employeeNo: text(source.employeeNo, 'Employee number', 40),
+    epfNo: text(source.epfNo, 'EPF number', 40),
     name,
-    department: text(input.department, 'Department', 120),
-    location: text(input.location, 'Location', 120),
-    costCentre: text(input.costCentre, 'Cost centre', 120),
-    designation: text(input.designation, 'Designation', 180),
-    sortOrder: Number.isFinite(Number(input.sortOrder)) && Number(input.sortOrder) >= 0 ? Number(input.sortOrder) : 0,
-    ...(await validateAssignment(input.company, input.sbClass))
+    department: text(source.department, 'Department', 120),
+    location: text(source.location, 'Location', 120),
+    costCentre: text(source.costCentre, 'Cost centre', 120),
+    designation: text(source.designation, 'Designation', 180),
+    sortOrder: Number.isFinite(Number(source.sortOrder)) && Number(source.sortOrder) >= 0 ? Number(source.sortOrder) : 0,
+    ...(await validateAssignment(source.company, source.sbClass))
   };
-  for (const field of employeeTextFields) values[field.key] = text(input[field.key], field.label, field.maxLength);
-  for (const field of employeeAmountFields) values[field.key] = decimalValue(input[field.key], field.label);
-  for (const field of employeeQuantityFields) values[field.key] = quantityValue(input[field.key], field.label);
+  for (const field of employeeTextFields) values[field.key] = text(source[field.key], field.label, field.maxLength);
+  for (const field of employeeAmountFields) values[field.key] = decimalValue(source[field.key], field.label);
+  for (const field of employeeQuantityFields) values[field.key] = quantityValue(source[field.key], field.label);
   if (!values.epfNo && !values.location && !values.costCentre) {
     throw fail(400, 'Enter an EPF number, location or cost centre so this employee can be identified.');
   }
   values.identityKey = employeeIdentityKey(values);
   return values;
+}
+
+function employeeDetailsKey(employee) {
+  return [employee.name, employee.location, employee.costCentre]
+    .map((value) => String(value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en'))
+    .join('|');
+}
+
+function withEmployeeFormulaValues(employee) {
+  const amount = (key) => Number(String(employee[key] ?? '').replace(/[ ,]/g, '')) || 0;
+  const money = (value) => Number(value.toFixed(2)).toFixed(2);
+  const total = amount('basicSalary') + amount('bra1') + amount('bra2') + amount('salaryArrears') + amount('balanceLeave');
+  const totalForEpf = total - amount('noPayDeductions') - amount('late');
+  const grossPay = totalForEpf + amount('normalOtAmount') + amount('doubleOtAmount');
+  const epf8 = totalForEpf * 0.08;
+  const totalDeductions = epf8 + amount('salaryAdvance') + amount('festivalAdvance') + amount('payeTax')
+    + amount('phoneBill') + amount('deathDonation') + amount('stampDuty') + amount('personalLoan') + amount('otherDeduction');
+  const balancePay = grossPay - totalDeductions;
+  const etf3 = totalForEpf * 0.03;
+  const epf12 = totalForEpf * 0.12;
+  const totalAllowances = ['attendance', 'grooming', 'holidayExtraHr', 'meal', 'travelling', 'fuelAllowance', 'special', 'nightAllowance']
+    .reduce((sum, key) => sum + amount(key), 0);
+  return {
+    ...employee,
+    total: money(total),
+    totalForEpf: money(totalForEpf),
+    grossPay: money(grossPay),
+    epf8: money(epf8),
+    totalDeductions: money(totalDeductions),
+    balancePay: money(balancePay),
+    etf3: money(etf3),
+    epf12: money(epf12),
+    // The workbook's E.P.F 20% formula is E.P.F 8% + E.P.F 12%.
+    epf20: money(epf8 + epf12),
+    totalAllowances: money(totalAllowances),
+    bankTransferAmount: money(balancePay + totalAllowances)
+  };
 }
 
 async function validateAssignment(companyId, sbClassId) {
@@ -357,6 +477,7 @@ function parseEmployeeSheet(sheet) {
   const fieldIndexes = Object.fromEntries(employeeRosterFields.map((field) => [field.key, field.headers.reduce((found, alias) => found >= 0 ? found : indexOf(alias), -1)]));
   const employeeNoIndex = fieldIndexes.employeeNo;
   const nameIndex = fieldIndexes.name;
+  const departmentIndex = indexOf('department');
   const employees = [];
   let department = '';
   for (let rowIndex = headerRowIndex + 1; rowIndex < rows.length; rowIndex += 1) {
@@ -367,7 +488,7 @@ function parseEmployeeSheet(sheet) {
       if (nonEmpty.length === 1 && employeeNoIndex >= 0) department = String(row[employeeNoIndex]).trim();
       continue;
     }
-    const employee = { name, department };
+    const employee = { name, department: departmentIndex >= 0 ? String(row[departmentIndex] ?? '').trim() : department };
     for (const field of employeeRosterFields) {
       if (field.key === 'name') continue;
       const index = fieldIndexes[field.key];
