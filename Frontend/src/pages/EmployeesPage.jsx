@@ -124,7 +124,10 @@ export default function EmployeesPage() {
 function EmployeeRegister({ companies }) {
   const [employees, setEmployees] = useState([]);
   const employeesRef = useRef([]);
+  const employeeTableScrollRef = useRef(null);
+  const bottomHorizontalScrollRef = useRef(null);
   const [columnWidths, setColumnWidths] = useState(readEmployeeColumnWidths);
+  const [bottomScrollBounds, setBottomScrollBounds] = useState(null);
   const columnResizeRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -214,6 +217,38 @@ function EmployeeRegister({ companies }) {
   const hasUnfinishedChanges = employees.some((row) => row._draft)
     || Object.values(saveStates).some((status) => ['pending', 'saving', 'draft', 'incomplete', 'error'].includes(status));
   const employeeTableWidth = employeeRegisterColumns.reduce((sum, field) => sum + (columnWidths[field.key] || defaultEmployeeColumnWidth(field)), 104);
+
+  useEffect(() => {
+    const tableScroller = employeeTableScrollRef.current;
+    if (loading || !tableScroller) {
+      setBottomScrollBounds(null);
+      return undefined;
+    }
+
+    const updateBounds = () => {
+      const rect = tableScroller.getBoundingClientRect();
+      const nextBounds = {
+        left: Math.round(rect.left),
+        width: Math.round(rect.width),
+        enabled: tableScroller.scrollWidth > tableScroller.clientWidth + 1
+      };
+      setBottomScrollBounds((current) => current?.left === nextBounds.left
+        && current?.width === nextBounds.width
+        && current?.enabled === nextBounds.enabled ? current : nextBounds);
+    };
+
+    const resizeObserver = new ResizeObserver(updateBounds);
+    resizeObserver.observe(tableScroller);
+    const table = tableScroller.querySelector('table');
+    if (table) resizeObserver.observe(table);
+    window.addEventListener('resize', updateBounds);
+    updateBounds();
+
+    return () => {
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', updateBounds);
+    };
+  }, [employeeTableWidth, loading]);
 
   const startColumnResize = (event, field) => {
     event.preventDefault();
@@ -414,7 +449,10 @@ function EmployeeRegister({ companies }) {
 
     <Panel className="overflow-hidden">
       <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"><div><h2 className="text-sm font-semibold text-ink">Employee register</h2><p className="mt-0.5 text-xs text-slate-400">{visibleEmployees.length} shown · changes save automatically</p></div><div className="flex items-center gap-2"><SearchBox value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by employee no. or name..."/><Button variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={hasUnfinishedChanges}>Refresh</Button></div></div>
-      {loading ? <Loading label="Loading employees"/> : <div className="overflow-x-auto bg-white">
+      {loading ? <Loading label="Loading employees"/> : <div ref={employeeTableScrollRef} onScroll={(event) => {
+        const bottomScroller = bottomHorizontalScrollRef.current;
+        if (bottomScroller && bottomScroller.scrollLeft !== event.currentTarget.scrollLeft) bottomScroller.scrollLeft = event.currentTarget.scrollLeft;
+      }} className="overflow-x-auto bg-white">
         <table className="table-fixed border-collapse bg-white text-left text-sm" style={{ width: `${employeeTableWidth}px`, minWidth: `${employeeTableWidth}px`, backgroundColor: '#fff', color: '#111827', borderCollapse: 'collapse', borderSpacing: 0 }}>
           <thead className="bg-white text-[10px] uppercase tracking-wide text-slate-900" style={{ backgroundColor: '#fff', color: '#111827' }}>
             <tr className="h-10">
@@ -471,6 +509,13 @@ function EmployeeRegister({ companies }) {
         <span className="ml-auto text-xs text-slate-500">{activeRowKey ? 'Selected row: use Insert above or Insert below' : 'Click a row to choose where to insert'}</span>
       </div>}
     </Panel>
+
+    {bottomScrollBounds?.enabled && <div ref={bottomHorizontalScrollRef} onScroll={(event) => {
+      const tableScroller = employeeTableScrollRef.current;
+      if (tableScroller && tableScroller.scrollLeft !== event.currentTarget.scrollLeft) tableScroller.scrollLeft = event.currentTarget.scrollLeft;
+    }} aria-label="Scroll employee columns" className="fixed bottom-0 z-40 h-4 overflow-x-auto overflow-y-hidden border-t border-slate-300 bg-slate-100 shadow-[0_-2px_8px_rgba(15,23,42,0.14)]" style={{ left: `${bottomScrollBounds.left}px`, width: `${bottomScrollBounds.width}px` }}>
+      <div aria-hidden="true" style={{ width: `${employeeTableWidth}px`, height: '1px' }}/>
+    </div>}
 
   </>;
 }
