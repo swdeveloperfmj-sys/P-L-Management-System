@@ -688,8 +688,6 @@ function EmployeeRegister({ companies }) {
           </tbody>
           {!loading && <tfoot className="bg-slate-100 font-semibold text-slate-700">
             {[
-              { key: 'marketing', label: 'Marketing total', rows: employees.filter((row) => String(row.department || '').trim().toLocaleLowerCase('en') === 'marketing') },
-              { key: 'finance', label: 'Finance total', rows: employees.filter((row) => String(row.department || '').trim().toLocaleLowerCase('en') === 'finance') },
               { key: 'all-employees', label: 'Total', rows: employees }
             ].map((totalRow) => <tr key={totalRow.key}>
               <td style={stickyCellStyle('selection', 20)} className="sticky left-0 z-20 border-r border-b border-slate-300 bg-slate-100 px-2 py-2"/>
