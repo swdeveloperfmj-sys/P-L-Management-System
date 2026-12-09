@@ -178,9 +178,10 @@ export default function EmployeesPage() {
 
 function EmployeeRegister({ companies }) {
   const today = new Date();
+  const [registerType, setRegisterType] = useState('actual');
   const [salaryPeriod, setSalaryPeriod] = useState({ financialYear: String(today.getFullYear()), month: String(today.getMonth() + 1) });
-  const salaryPeriodRef = useRef(salaryPeriod);
-  salaryPeriodRef.current = salaryPeriod;
+  const salaryPeriodRef = useRef({ ...salaryPeriod, type: registerType });
+  salaryPeriodRef.current = { ...salaryPeriod, type: registerType };
   const [employees, setEmployees] = useState([]);
   const employeesRef = useRef([]);
   const employeeTableScrollRef = useRef(null);
@@ -252,7 +253,7 @@ function EmployeeRegister({ companies }) {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    api.get('/employees/payroll', { params: { limit: 500, ...salaryPeriod } })
+    api.get('/employees/payroll', { params: { limit: 500, ...salaryPeriod, type: registerType } })
       .then((response) => {
         if (!active) return;
         const rows = payload(response);
@@ -263,7 +264,7 @@ function EmployeeRegister({ companies }) {
       .catch((error) => { if (active) toast.error(error.userMessage); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [refreshKey, salaryPeriod.financialYear, salaryPeriod.month]);
+  }, [refreshKey, salaryPeriod.financialYear, salaryPeriod.month, registerType]);
 
   useEffect(() => () => {
     for (const [key, timer] of timerRef.current.entries()) { clearTimeout(timer); persistEmployee(key); }
@@ -295,6 +296,7 @@ function EmployeeRegister({ companies }) {
       formData.append('file', file, file.name);
       formData.append('financialYear', salaryPeriodRef.current.financialYear);
       formData.append('month', salaryPeriodRef.current.month);
+      formData.append('type', salaryPeriodRef.current.type);
       const response = await api.post('/employees/sync-excel', formData);
       const synced = payload(response);
       const employeesResponse = await api.get('/employees/payroll', { params: { limit: 500, ...salaryPeriodRef.current } });
@@ -340,7 +342,7 @@ function EmployeeRegister({ companies }) {
     setDownloadingExcel(true);
     try {
       const { financialYear, month } = salaryPeriodRef.current;
-      await downloadFile('/export/employees', `employee-register-${financialYear}-${String(month).padStart(2, '0')}.xlsx`, { financialYear, month });
+      await downloadFile('/export/employees', `employee-register-${salaryPeriodRef.current.type}-${financialYear}-${String(month).padStart(2, '0')}.xlsx`, salaryPeriodRef.current);
       setEmployeeSheetDownloaded(true);
       toast.success('Employee sheet downloaded. Select that file with Connect Excel.');
     } catch (error) {
@@ -630,15 +632,39 @@ function EmployeeRegister({ companies }) {
 
   const cellClass = 'h-9 w-full rounded-none border-0 bg-white px-2 text-xs text-slate-900 outline-none focus:bg-blue-50 focus:ring-2 focus:ring-inset focus:ring-blue-500 disabled:opacity-70';
   const companyOptions = companies.map((company) => ({ value: company._id, label: company.name }));
+  const registerLabel = registerType === 'accrual' ? 'Predicted' : 'Actual';
+  const changeRegister = (type) => {
+    if (type === registerType || hasUnfinishedChanges || excelSyncing || excelHandle) return;
+    setEmployeeSheetDownloaded(false);
+    setEditingAmountCell('');
+    setRegisterType(type);
+  };
 
   return <>
+    <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <h1 className="text-lg font-semibold text-ink">Employees &amp; Salaries</h1>
+        <p className="mt-1 text-xs text-slate-500">Keep predicted and actual payroll values separate; each register feeds its matching P&amp;L column.</p>
+      </div>
+      <div role="tablist" aria-label="Employee salary register" className="inline-flex w-fit rounded-lg border border-slate-200 bg-slate-100 p-1">
+        {[{ value: 'accrual', label: 'Predicted Employee Salary' }, { value: 'actual', label: 'Actual Employee Salary' }].map((tab) => <button
+          key={tab.value}
+          type="button"
+          role="tab"
+          aria-selected={registerType === tab.value}
+          onClick={() => changeRegister(tab.value)}
+          disabled={hasUnfinishedChanges || excelSyncing || Boolean(excelHandle)}
+          className={`rounded-md px-3 py-2 text-xs font-semibold transition sm:text-sm ${registerType === tab.value ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'} disabled:cursor-not-allowed disabled:opacity-50`}
+        >{tab.label}</button>)}
+      </div>
+    </div>
     {selected.length > 0 && <Panel className="mb-4 p-4"><div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_1fr_1fr_auto] sm:items-end"><div className="pb-2 text-sm font-medium text-slate-700">{selected.length} selected</div><Select label="Company" value={bulkCompany} onChange={(event) => { setBulkCompany(event.target.value); setBulkSubCompany(''); ensureSubCompanies(event.target.value).catch((error) => toast.error(error.userMessage)); }} options={companyOptions} placeholder="Choose company"/><Select label="Sub-company" value={bulkSubCompany} onChange={(event) => setBulkSubCompany(event.target.value)} options={(subCompanies[bulkCompany] || []).map((row) => ({ value: row._id, label: row.name }))} placeholder={bulkCompany ? 'Choose sub-company' : 'Choose company first'} disabled={!bulkCompany}/><Button onClick={assignSelected} disabled={assigning || !bulkCompany || !bulkSubCompany}>{assigning ? 'Assigning...' : 'Assign selected'}</Button></div></Panel>}
 
     <Panel className="overflow-hidden">
       <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-3 xl:flex-row xl:items-center xl:justify-between">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-sm font-semibold text-ink">Employee register</h2>
+            <h2 className="text-sm font-semibold text-ink">{registerLabel} Employee Salary</h2>
             <p className="mt-0.5 text-xs text-slate-400">{visibleEmployees.length} shown · changes save automatically{excelHandle && <span title={`${excelFileName}${excelSyncError ? ` · ${excelSyncError}` : ''}`}> · Excel {excelSyncing ? 'syncing…' : excelSyncError ? 'sync error' : excelSyncedAt ? `synced ${excelSyncedAt.toLocaleTimeString()}` : 'connected'}</span>}</p>
           </div>
           <div className="w-full sm:w-40">
@@ -760,8 +786,8 @@ function EmployeeRegister({ companies }) {
         <div className="flex items-start gap-3 rounded-2xl border border-rose-100 bg-rose-50 p-4">
           <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-rose-100 text-rose-700"><Eraser size={21}/></div>
           <div>
-            <h3 id="clear-values-title" className="text-sm font-semibold text-slate-900">Reset saved salary values</h3>
-            <p className="mt-1 text-sm leading-5 text-slate-600">This clears salary values for all {employees.length} employees for {new Intl.DateTimeFormat("en", { month: "long", year: "numeric" }).format(new Date(Number(salaryPeriod.financialYear), Number(salaryPeriod.month) - 1, 1))}. Formula columns will recalculate to 0.00.</p>
+            <h3 id="clear-values-title" className="text-sm font-semibold text-slate-900">Reset {registerLabel.toLowerCase()} salary values</h3>
+            <p className="mt-1 text-sm leading-5 text-slate-600">This clears {registerLabel.toLowerCase()} salary values for all {employees.length} employees for {new Intl.DateTimeFormat("en", { month: "long", year: "numeric" }).format(new Date(Number(salaryPeriod.financialYear), Number(salaryPeriod.month) - 1, 1))}. The other register stays as it is. Formula columns will recalculate to 0.00.</p>
           </div>
         </div>
 

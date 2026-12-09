@@ -38,6 +38,7 @@ router.get('/', asyncRoute(async (req, res) => {
 
 router.get('/payroll', asyncRoute(async (req, res) => {
   const period = validateEmployeeSalaryPeriod(req.query);
+  const type = validateEmployeeSalaryType(req.query.type);
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
   const where = { isActive: true };
@@ -51,12 +52,13 @@ router.get('/payroll', asyncRoute(async (req, res) => {
     Employee.find(where).populate('company sbClass', 'name code').sort({ sortOrder: 1, name: 1 }).skip((page - 1) * limit).limit(limit).lean(),
     Employee.countDocuments(where)
   ]);
-  const rows = await overlayEmployeeSalaryPeriod(employees, period.year, period.month);
+  const rows = await overlayEmployeeSalaryPeriod(employees, period.year, period.month, type);
   return ok(res, rows, { page, limit, total, pages: Math.ceil(total / limit), financialYear: String(period.year), month: period.month });
 }));
 
 router.get('/pnl-summary', asyncRoute(async (req, res) => {
   const period = validateEmployeeSalaryPeriod(req.query);
+  const type = validateEmployeeSalaryType(req.query.type);
   const companyId = String(req.query.company || '');
   if (!mongooseId(companyId)) throw fail(400, 'Choose a valid company for the employee salary summary.');
   const company = await Company.findById(companyId).select('isActive');
@@ -72,7 +74,7 @@ router.get('/pnl-summary', asyncRoute(async (req, res) => {
   }
 
   const employees = await Employee.find(where).lean();
-  const periodEmployees = await overlayEmployeeSalaryPeriod(employees, period.year, period.month);
+  const periodEmployees = await overlayEmployeeSalaryPeriod(employees, period.year, period.month, type);
   const cents = (value) => {
     const raw = String(value?.toString?.() ?? value ?? '').trim();
     const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(raw);
@@ -127,6 +129,7 @@ router.put('/bulk-assignment', asyncRoute(async (req, res) => {
 
 router.put('/clear-values', asyncRoute(async (req, res) => {
   const period = validateEmployeeSalaryPeriod(req.body);
+  const type = validateEmployeeSalaryType(req.body.type);
   const formulaFields = new Set([
     'total', 'totalForEpf', 'grossPay', 'epf8', 'totalDeductions', 'balancePay',
     'etf3', 'epf12', 'epf20', 'totalAllowances', 'bankTransferAmount'
@@ -134,13 +137,16 @@ router.put('/clear-values', asyncRoute(async (req, res) => {
   const reset = Object.fromEntries([
     ...employeeAmountFields.map(({ key }) => [key, formulaFields.has(key) ? '0.00' : null]),
     ...employeeQuantityFields.map(({ key }) => [key, null])
-  ]);
-  const employees = await Employee.find({ isActive: true }).select('_id').lean();
+  ].map(([key, value]) => [type === 'accrual' ? `accrual.${key}` : key, value]));
+  const employees = await Employee.find({ isActive: true }).select(`_id ${salaryFieldKeys.join(' ')}`).lean();
   if (employees.length) {
-    await EmployeeSalary.bulkWrite(employees.map(({ _id }) => ({
+    await EmployeeSalary.bulkWrite(employees.map((employee) => ({
       updateOne: {
-        filter: { employee: _id, year: period.year, month: period.month },
-        update: { $set: reset },
+        filter: { employee: employee._id, year: period.year, month: period.month },
+        update: {
+          $set: reset,
+          ...(type === 'accrual' ? { $setOnInsert: initialActualSalaryValues(employee, period) } : {})
+        },
         upsert: true
       }
     })), { ordered: true });
@@ -164,14 +170,16 @@ router.put('/reorder', asyncRoute(async (req, res) => {
 router.put('/payroll/:id', asyncRoute(async (req, res) => {
   if (!mongooseId(req.params.id)) throw fail(400, 'Invalid employee id.');
   const period = validateEmployeeSalaryPeriod(req.body);
-  const employeeExists = await Employee.exists({ _id: req.params.id, isActive: true });
-  if (!employeeExists) throw fail(404, 'Active employee not found.');
+  const type = validateEmployeeSalaryType(req.body.type);
+  const employee = await Employee.findOne({ _id: req.params.id, isActive: true }).select(salaryFieldKeys.join(' ')).lean();
+  if (!employee) throw fail(404, 'Active employee not found.');
   const formulaValues = withEmployeeFormulaValues(req.body);
   const values = Object.fromEntries(employeeAmountFields.map(({ key, label }) => [key, decimalValue(formulaValues[key], label)]));
   for (const { key, label } of employeeQuantityFields) values[key] = quantityValue(req.body[key], label);
+  const salaryValues = Object.fromEntries(Object.entries(values).map(([key, value]) => [type === 'accrual' ? `accrual.${key}` : key, value]));
   const salary = await EmployeeSalary.findOneAndUpdate(
     { employee: req.params.id, year: period.year, month: period.month },
-    { $set: values },
+    { $set: salaryValues, ...(type === 'accrual' ? { $setOnInsert: initialActualSalaryValues(employee, period) } : {}) },
     { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
   );
   return ok(res, salary);
@@ -414,6 +422,7 @@ router.post('/import/confirm', asyncRoute(async (req, res) => {
 
 router.post('/sync-excel', upload.single('file'), asyncRoute(async (req, res) => {
   const period = validateEmployeeSalaryPeriod(req.body);
+  const type = validateEmployeeSalaryType(req.body.type);
   if (!req.file) throw fail(400, 'Choose an Excel file first.');
   if (!/\.(xlsx|xls)$/i.test(req.file.originalname)) throw fail(400, 'Only .xls and .xlsx files are supported.');
   let workbook;
@@ -451,7 +460,7 @@ router.post('/sync-excel', upload.single('file'), asyncRoute(async (req, res) =>
       sortOrder: match?.sortOrder ?? nextSortOrder
     });
     if (!match) nextSortOrder += 1;
-    planned.push({ match, values, salaryValues: Object.fromEntries(salaryFieldKeys.map((key) => [key, values[key]])) });
+    planned.push({ match, values, salaryValues: Object.fromEntries(salaryFieldKeys.map((key) => [type === 'accrual' ? `accrual.${key}` : key, values[key]])) });
   }
 
   const changingIds = new Set(planned.filter((item) => item.match).map((item) => String(item.match._id)));
@@ -483,10 +492,13 @@ router.post('/sync-excel', upload.single('file'), asyncRoute(async (req, res) =>
   }
   const syncedEmployees = await Employee.find({ identityKey: { $in: planned.map(({ values }) => values.identityKey) } }).select('+identityKey').lean();
   const employeeIdByIdentity = new Map(syncedEmployees.map((employee) => [employee.identityKey, employee._id]));
-  await EmployeeSalary.bulkWrite(planned.map(({ values, salaryValues }) => ({
+  await EmployeeSalary.bulkWrite(planned.map(({ match, values, salaryValues }) => ({
     updateOne: {
       filter: { employee: employeeIdByIdentity.get(values.identityKey), year: period.year, month: period.month },
-      update: { $set: salaryValues },
+      update: {
+        $set: salaryValues,
+        ...(type === 'accrual' ? { $setOnInsert: initialActualSalaryValues(match || {}, period) } : {})
+      },
       upsert: true
     }
   })), { ordered: true });
@@ -659,6 +671,18 @@ function validateEmployeeSalaryPeriod(body = {}) {
   if (!/^\d{4}$/.test(financialYear) || Number(financialYear) < 1900) throw fail(400, 'Choose a calendar year in YYYY format.');
   if (!Number.isInteger(month) || month < 1 || month > 12) throw fail(400, 'Choose a month between 1 and 12.');
   return { year: Number(financialYear), month };
+}
+
+function validateEmployeeSalaryType(value) {
+  const type = String(value || 'actual');
+  if (!['accrual', 'actual'].includes(type)) throw fail(400, 'Choose Predicted or Actual.');
+  return type;
+}
+
+function initialActualSalaryValues(employee = {}, period) {
+  const now = new Date();
+  const isCurrentPeriod = period.year === now.getFullYear() && period.month === now.getMonth() + 1;
+  return Object.fromEntries(salaryFieldKeys.map((key) => [key, isCurrentPeriod ? (employee[key] ?? null) : null]));
 }
 
 function parseSalarySheet(sheet) {

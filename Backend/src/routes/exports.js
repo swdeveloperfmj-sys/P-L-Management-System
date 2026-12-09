@@ -36,6 +36,8 @@ router.get('/template/:kind', asyncRoute(async (req, res) => {
   return res.send(buffer);
 }));
 router.get('/employees', asyncRoute(async (req, res) => {
+  const type = String(req.query.type || 'actual');
+  if (!['accrual', 'actual'].includes(type)) throw fail(400, 'Choose Predicted or Actual.');
   const employees = await Employee.find({ isActive: true })
     .populate('company sbClass', 'name')
     .sort({ sortOrder: 1, name: 1 })
@@ -43,7 +45,7 @@ router.get('/employees', asyncRoute(async (req, res) => {
   const year = String(req.query.financialYear || '');
   const month = Number(req.query.month);
   const periodEmployees = /^\d{4}$/.test(year) && Number.isInteger(month) && month >= 1 && month <= 12
-    ? await overlayEmployeeSalaryPeriod(employees, Number(year), month)
+    ? await overlayEmployeeSalaryPeriod(employees, Number(year), month, type)
     : employees;
   const fields = employeeRosterFields.flatMap((field) => field.key === 'name'
     ? [field, { key: 'department', label: 'Department', type: 'text' }]
@@ -72,7 +74,7 @@ router.get('/employees', asyncRoute(async (req, res) => {
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Employees');
   const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.setHeader('Content-Disposition', 'attachment; filename="employee-register.xlsx"');
+  res.setHeader('Content-Disposition', `attachment; filename="employee-register-${type}.xlsx"`);
   return res.send(buffer);
 }));
 router.get('/pnl-comparison', asyncRoute(async (req, res) => {
