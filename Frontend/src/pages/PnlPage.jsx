@@ -124,23 +124,28 @@ export default function PnlPage() {
     }
     let active = true;
     setSalarySummaryLoading(true);
-    api.get('/employees/pnl-summary', { params: {
+    Promise.all(['accrual', 'actual'].map(async (type) => [type, payload(await api.get('/employees/pnl-summary', { params: {
       financialYear: entryPeriod.financialYear,
       month: entryPeriod.month,
       company: lockedFilters.company,
-      sbClass: lockedFilters.sbClass
-    } })
-      .then((response) => {
+      sbClass: lockedFilters.sbClass,
+      type
+    } }))]))
+      .then((results) => {
         if (!active) return;
-        const summary = payload(response);
-        setSalarySummary(summary);
-        if (!summary.hasPayrollData) return;
+        const summaries = Object.fromEntries(results);
+        setSalarySummary(summaries);
+        if (!Object.values(summaries).some((summary) => summary.hasPayrollData)) return;
         setValues((current) => {
           const next = { ...current };
-          for (const mapping of payrollCategoryMappings) {
-            const category = entryCategories.find((item) => mapping.categoryNames.includes(normalizedCategoryName(item.name)));
-            if (!category) continue;
-            next[category._id] = { ...(current[category._id] || {}), actual: summary.values?.[mapping.valueKey] ?? '0.00' };
+          for (const type of ['accrual', 'actual']) {
+            const summary = summaries[type];
+            if (!summary?.hasPayrollData) continue;
+            for (const mapping of payrollCategoryMappings) {
+              const category = entryCategories.find((item) => mapping.categoryNames.includes(normalizedCategoryName(item.name)));
+              if (!category) continue;
+              next[category._id] = { ...(next[category._id] || current[category._id] || {}), [type]: summary.values?.[mapping.valueKey] ?? '0.00' };
+            }
           }
           return next;
         });
@@ -304,7 +309,7 @@ export default function PnlPage() {
     {!locked ? <Panel><EmptyState title="Choose and lock a reporting period" description="Select the company and sub-company, choose From and To dates, then click Lock details to load the P&L statement."/></Panel> : <>
       {entryPeriod ? <Panel className="no-print mb-4 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-          <div><h2 className="text-sm font-semibold text-ink">Enter P&amp;L values for {lockedPeriodLabel}</h2><p className="mt-1 text-xs text-slate-400">Actual E.P.F 12%, E.T.F 3%, Over Time and Staff Allowance load from Employee Register. Predicted values stay separate.{salarySummaryLoading ? ' Loading salary totals…' : salarySummary?.hasPayrollData ? ` Loaded totals for ${salarySummary.employeesWithSalary} employees.` : salarySummary?.employees ? ' No salary amounts for this month; existing values stay unchanged.' : salarySummary ? ' No matching employees; existing values stay unchanged.' : ''}</p></div>
+          <div><h2 className="text-sm font-semibold text-ink">Enter P&amp;L values for {lockedPeriodLabel}</h2><p className="mt-1 text-xs text-slate-400">EPF 12%, ETF 3%, overtime and staff allowances load from the matching Predicted or Actual Employee Register. Review and press Save to post those values to P&amp;L. {salarySummaryLoading ? 'Loading salary totals…' : salarySummary ? `Loaded employees — Predicted: ${salarySummary.accrual?.employeesWithSalary || 0}, Actual: ${salarySummary.actual?.employeesWithSalary || 0}.` : ''}</p></div>
         </div>
         {!entryCategories.length ? <EmptyState title="P&L fields are not set up" description="Run npm run seed from the project folder to add the workbook P&L lines."/> : <div className="overflow-x-auto">
           <table className="w-full min-w-[620px] text-sm">
